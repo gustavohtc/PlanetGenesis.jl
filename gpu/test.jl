@@ -303,3 +303,36 @@ end
     @test abs(diagnostics(g).mean_metal_radius - diagnostics(f).mean_metal_radius) < 0.02
     @test_throws ArgumentError device_run(cpu, s, c; physical=p, interior=InteriorModel())
 end
+
+@testset "Volatiles and crust" begin
+    cpu = KernelAbstractions.CPU()
+    p = PhysicalPlanet()
+    c = physical_config(p, 16)
+    s = physical_state(p, c)
+    run = device_run(cpu, s, c; eltype=Float64, physical=p)
+    cell = p.silicate_density * (2p.radius / 16)^3
+    budget(v, mask) =
+        [sum(x[mask]) * cell for x in v.concentration] .+ v.atmosphere .+ v.crust_store
+    f = device_fetch(run)
+    initial = budget(f.volatiles, f.state.mask)
+    @test initial ≈ [x.initial for x in p.volatiles] .* sum(1 .- s.metal[s.mask]) * cell
+    ocean = true
+    while run.time < 3e6
+        device_step!(run)
+        ocean &= run.time < 1e4 ? device_fetch(run).volatiles.ocean_depth > 0 : true
+    end
+    f = device_fetch(run)
+    v = f.volatiles
+    @test ocean # the surface stays molten at first
+    @test v.ocean_depth == 0 # then the magma ocean is gone
+    @test budget(v, f.state.mask) ≈ initial rtol = 1e-8 # bisection tolerance per step
+    @test all(>(0), v.atmosphere) # degassed
+    @test v.crust_volume > 0
+    # The crust map integrates exactly to the extracted volume.
+    nlat, nlon = size(v.crust)
+    area = [
+        p.radius^2 * (2π / nlon) * (sin(-π / 2 + j * π / nlat) - sin(-π / 2 + (j - 1) * π / nlat))
+        for j in 1:nlat
+    ]
+    @test sum(v.crust .* area) ≈ v.crust_volume rtol = 1e-10
+end

@@ -66,51 +66,78 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
     times = [0.0; exp10.(range(0, log10(p.age); length=snapshots))]
     started = time_ns()
     steps = 0
+    mkpath(joinpath(dir, "surface"))
     open(joinpath(dir, "metrics.csv"), "w") do io
-        header = "step,years,dt,heat_flow_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,wall_seconds"
+        header = "step,years,dt,heat_flow_TW,heat_pipe_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,magma_ocean_depth,H2O_bar,CO2_bar,crust_mean_km,crust_max_km,wall_seconds"
         println(io, header)
-        flow = 0.0
-        dt = 0.0
+        flow = pipe = dt = 0.0
         for (k, target) in enumerate(times)
             while run.time < target * (1 - 1e-9)
                 r = device_step!(run; limit=target - run.time)
-                flow, dt = r.heat_flow, r.dt
+                flow, pipe, dt = r.heat_flow, r.heat_pipe, r.dt
                 steps += 1
             end
             f = device_fetch(run)
             a = f.state
+            v = f.volatiles
             d = earth_metrics(p, c, a)
+            bar = surface_pressure.(Ref(p), v.atmosphere) ./ 1e5
+            crust = (v.crust_volume / (4π * p.radius^2) / 1e3, maximum(v.crust) / 1e3)
             wall = (time_ns() - started) / 1e9
-            println(io, join((steps, f.time, dt, flow / 1e12, values(d)..., wall), ','))
+            row = (
+                steps,
+                f.time,
+                dt,
+                flow / 1e12,
+                pipe / 1e12,
+                values(d)...,
+                v.ocean_depth,
+                bar...,
+                crust...,
+                wall,
+            )
+            println(io, join(row, ','))
             flush(io)
+            r3(x) = round(x; sigdigits=3)
             println(
                 "t=",
-                round(f.time; sigdigits=3),
+                r3(f.time),
                 " anos  passos=",
                 steps,
                 "  fluxo=",
-                round(flow / 1e12; sigdigits=3),
-                " TW",
-                "  T média=",
-                round(Int, d.mean_temperature),
-                " K  T CMB=",
-                round(Int, d.cmb_temperature),
-                " K  T sup=",
+                r3(flow / 1e12),
+                " TW  T sup=",
                 round(Int, d.surface_temperature),
-                " K  fusão manto=",
-                round(d.mantle_melt; digits=3),
-                "  núcleo r=",
-                round(d.core_radius; digits=3),
-                " líquido=",
-                round(d.liquid_core; digits=3),
-                " interno=",
-                round(d.inner_core_radius; digits=3),
-                "  (",
+                " K  CMB=",
+                round(Int, d.cmb_temperature),
+                " K  núcleo líquido=",
+                r3(d.liquid_core),
+                "  oceano de magma=",
+                r3(v.ocean_depth),
+                " R  H2O=",
+                r3(bar[1]),
+                " bar  CO2=",
+                r3(bar[2]),
+                " bar  crosta=",
+                r3(crust[1]),
+                " km  (",
                 round(wall; digits=1),
                 " s)",
             )
             a.iteration = k - 1
             save_snapshot(joinpath(dir, "snapshots", snapshot_name(k - 1)), a)
+            meta = Dict(
+                "kind" => "surface",
+                "years" => f.time,
+                "volatiles" => v.names,
+                "atmosphere_kg" => v.atmosphere,
+                "crust_store_kg" => v.crust_store,
+            )
+            PlanetGenesis.write_container(
+                joinpath(dir, "surface", replace(snapshot_name(k - 1), "state" => "surface")),
+                meta,
+                ["crust" => v.crust],
+            )
         end
     end
     open(joinpath(dir, "times.toml"), "w") do io

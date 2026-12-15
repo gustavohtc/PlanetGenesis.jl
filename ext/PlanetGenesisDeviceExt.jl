@@ -13,5 +13,6 @@ include("device/kernels.jl")
 include("device/multigrid.jl")
 include("device/run.jl")
 include("device/physical.jl")
+include("device/volatiles.jl")
 
 end

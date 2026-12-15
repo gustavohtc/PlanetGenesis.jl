@@ -330,6 +330,14 @@ function PG.device_run(
         mg = run.thermal_multigrid
         launch(run, conduction_setup!, mg.levels[1].W..., run.exposed, mask, run.params, n)
     end
+    if !isnothing(physical) && !isempty(physical.volatiles)
+        # Volatile masses ride the silicate counterflow of segregation as tracers.
+        v = volatile_state(backend, n, physical, planet.metal, F)
+        run.phys.vol = v
+        for a in v.conc
+            push!(planet.tracers, DeviceTracer(a, zeros_dev(), F(1e-6), one(F)))
+        end
+    end
     if !isnothing(physical)
         run.time = 0.0
         interior!(run, planet)
@@ -940,5 +948,19 @@ function PG.device_fetch(run::DeviceRun)
     else
         PG.rebuild_state("sphere", run.n, host(run.r.T), host(run.r.metal), run.iteration)
     end
-    (; state=s, tracers, reference, time=run.time)
+    volatiles = if isnothing(run.phys) || isnothing(run.phys.vol)
+        nothing
+    else
+        v = run.phys.vol
+        (;
+            names=[x.name for x in run.physics.planet.volatiles],
+            atmosphere=copy(v.atmosphere),
+            crust_store=copy(v.crust_store),
+            concentration=[host(a) for a in v.conc],
+            crust=Float64.(Array(v.crust)),
+            crust_volume=v.crust_volume,
+            ocean_depth=v.ocean_depth,
+        )
+    end
+    (; state=s, tracers, reference, time=run.time, volatiles)
 end

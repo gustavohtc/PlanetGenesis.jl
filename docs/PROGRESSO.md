@@ -432,3 +432,28 @@ uniforme (o ferro tem ~1,6× a do manto) e o metal usa o mesmo calor latente do
 silicato, então o núcleo esfria rápido demais nos últimos 2 bilhões de anos.
 Em 32³ (camadas-limite de 400 km), o núcleo interno fica em 0,21 R: as
 camadas-limite são de uma célula, então o resultado depende da resolução.
+
+## Etapa B — voláteis, desgaseificação e crosta primária
+
+`PhysicalPlanet.volatiles` traz H₂O (1000 ppm, ~3 oceanos) e CO₂ (200 ppm) na
+Terra silicatada, com coeficiente de partição sólido/fundido e solubilidade no
+fundido x = c·p^e (H₂O: 6,8×10⁻⁸ p^0,7; CO₂: 4,4×10⁻¹² p; Lebrun et al. 2013).
+As massas viajam como traçadores, então acompanham a contracorrente de silicato
+quando o metal afunda (conservação em ~1e-7 em Float32, 1e-8 em Float64).
+
+- Enquanto o oceano de magma (camadas, do topo para baixo, com fundido médio do
+  silicato acima de 40%) chega à superfície, o fundido dele e a atmosfera ficam
+  em equilíbrio de solubilidade (`degassed_mass`).
+- Fora do oceano de magma, o fundido acima de 1% de porosidade é extraído no
+  ritmo da percolação de Kozeny–Carman até a superfície, só onde P < 15 GPa
+  (abaixo disso o fundido é mais denso que o resíduo). Abaixo de um oceano de
+  magma ele se junta a ele; sem oceano, forma crosta, leva consigo o calor
+  latente e sensível (heat pipe) e libera metade dos voláteis.
+- A crosta é um mapa latitude × longitude (2n × 4n), projetado radialmente e
+  reescalado para conservar exatamente o volume extraído.
+
+Resultado em 64³ (`gpu/earth.jl`, 100 s): oceano de magma por ~1,5 milhão de
+anos; atmosfera final de 234 bar de H₂O (~0,9 oceano atual) e 136 bar de CO₂;
+crosta primária média de 90 km. Ela é espessa (a crosta hadeana provavelmente
+foi reciclada por delaminação, ainda ausente). Sem clima, a temperatura de
+superfície ainda é a da célula do topo (200 km de espessura).

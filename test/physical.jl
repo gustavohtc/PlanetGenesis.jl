@@ -30,3 +30,18 @@
     liquidus(i) = PlanetGenesis.melt_onset(laws.silicate, f.pressure[i]) + p.silicate.width / Ts
     @test all(s.temperature[i] >= liquidus(i) for i in eachindex(s.mask) if s.mask[i])
 end
+
+@testset "Volatile equilibrium" begin
+    p = PhysicalPlanet()
+    water = p.volatiles[1]
+    total = 4e21
+    # Everything molten: mostly dissolved; nothing molten: degassed except the
+    # solid share. Mass balance holds and more melt keeps more dissolved.
+    a = degassed_mass(p, water, total, 4e24, 0.0)
+    b = degassed_mass(p, water, total, 1e22, 4e24)
+    @test 0 < a < b < total
+    x = water.solubility * surface_pressure(p, a)^water.exponent
+    @test a + x * 4e24 ≈ total rtol = 1e-9
+    @test degassed_mass(p, water, 0.0, 1e24, 0.0) == 0
+    @test surface_pressure(p, 5.1e18) / 1e5 ≈ 0.98 rtol = 0.02 # Earth's atmosphere
+end

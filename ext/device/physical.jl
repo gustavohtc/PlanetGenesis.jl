@@ -6,7 +6,7 @@
 # limited per step. The surface loses heat at the smaller of the conductive
 # and the (effective) radiative rate. No resolved flow in this mode.
 
-struct PhysicalFields{A,Q}
+mutable struct PhysicalFields{A,Q}
     k::A # conductivity, W/m/K
     logeta::A # natural log of viscosity, Pa s
     gamma::A # adiabatic offset Γ, dimensionless temperature
@@ -18,6 +18,7 @@ struct PhysicalFields{A,Q}
     old_M::A
     q::Q
     shell_eddy::Vector{Float64} # m²/s per radial shell, relaxed between steps
+    vol::Any # Volatiles, or nothing without volatile species
 end
 
 physical_constants(p::PG.PhysicalPlanet, n, ::Type{F}) where {F} = (;
@@ -346,7 +347,18 @@ end
 function physical_fields(run_backend, n, p::PG.PhysicalPlanet, ::Type{F}) where {F}
     z() = KA.zeros(run_backend, F, n, n, n)
     PhysicalFields(
-        z(), z(), z(), z(), z(), z(), z(), z(), z(), physical_constants(p, n, F), zeros(n ÷ 2)
+        z(),
+        z(),
+        z(),
+        z(),
+        z(),
+        z(),
+        z(),
+        z(),
+        z(),
+        physical_constants(p, n, F),
+        zeros(n ÷ 2),
+        nothing, # volatiles are attached by device_run, which owns the metal field
     )
 end
 
@@ -446,6 +458,7 @@ function physical_step!(run, limit)
     heat = radiogenic_heat(run, dt)
     heat != 0 && launch(run, add_silicate_heat!, s.H, s.metal, mask, F(heat))
     decay!(run, s; energy=true, dt)
+    pipe = volatiles!(run, dt)
     equilibrate!(run, s)
     # Adaptive step: bound the largest change of temperature and metal.
     change_T = Float64(mapreduce((a, b) -> abs(a - b), max, s.T, ph.old_T))
@@ -457,5 +470,5 @@ function physical_step!(run, limit)
     run.time += dt
     seconds = dt * PG.SECONDS_PER_YEAR
     flow = loss * Float64(q.C) * Float64(q.Ts) * Float64(q.dx)^3 / seconds
-    (; dt, heat_flow=flow, change_T, change_M)
+    (; dt, heat_flow=flow + pipe, heat_pipe=pipe, change_T, change_M)
 end

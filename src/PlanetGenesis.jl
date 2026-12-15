@@ -5,7 +5,7 @@ using CRC32c, Random, Serialization, TOML
 export device_run, device_step!, device_fetch
 export PhysicalPlanet, PhysicalCurve, Isotope, physical_config, physical_state
 export physical_melting, physical_interior, physical_isotopes, pressure_scale, surface_gravity
-export metal_volume_fraction, SECONDS_PER_YEAR
+export metal_volume_fraction, SECONDS_PER_YEAR, Volatile, surface_pressure, degassed_mass
 export snapshot_name, snapshot_files, migrate_legacy, StorageError
 export save_checkpoint, load_checkpoint, TraceField, step_traced!
 export DecayChain, decay!, step_decaying!, heterogeneity, field_correlation

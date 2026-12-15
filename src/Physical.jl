@@ -25,6 +25,45 @@ const EARTH_ISOTOPES = (
 )
 
 """
+Volatile species dissolved in silicate. Initial mass fraction in the bulk
+silicate, solid/melt partition coefficient and melt solubility
+x = coefficient · p^exponent (p partial pressure in Pa, x mass fraction).
+"""
+struct Volatile
+    name::String
+    initial::Float64
+    partition::Float64
+    solubility::Float64
+    exponent::Float64
+end
+
+# H₂O: ~3 present oceans in the bulk silicate; CO₂: ~150 bar if all degassed.
+# Solubilities in basaltic melt as used in magma-ocean models (Lebrun et al. 2013).
+const EARTH_VOLATILES = (
+    Volatile("H2O", 1.0e-3, 0.01, 6.8e-8, 0.7), Volatile("CO2", 2.0e-4, 0.001, 4.4e-12, 1.0)
+)
+
+"Partial pressure (Pa) of an atmospheric mass (kg) on the planet surface."
+surface_pressure(p, mass) = mass * surface_gravity(p) / (4π * p.radius^2)
+
+"""
+Mass in the atmosphere when a volatile total `total` (kg) equilibrates with
+`melt` kg of melt and `solid` kg of crystals (solubility law, partition).
+"""
+function degassed_mass(p, v::Volatile, total, melt, solid)
+    total <= 0 && return 0.0
+    capacity(x) = x * (melt + v.partition * solid)
+    dissolved(A) = capacity(v.solubility * surface_pressure(p, A)^v.exponent)
+    lo, hi = 0.0, total
+    for _ in 1:200
+        mid = (lo + hi) / 2
+        mid + dissolved(mid) > total ? (hi = mid) : (lo = mid)
+        hi - lo <= 1e-12 * total && break
+    end
+    (lo + hi) / 2
+end
+
+"""
 Melting onset T(P) = solidus + slope·P below `knee` and `upper` slope above,
 with a constant interval `width` between solidus and liquidus (K, K/Pa, Pa).
 """
@@ -81,6 +120,14 @@ Base.@kwdef struct PhysicalPlanet
     )
     eddy_cap::Float64 = 1.0e3
     segregation_cap::Float64 = 0.5
+    volatiles::Vector{Volatile} = collect(EARTH_VOLATILES)
+    retained_melt::Float64 = 0.01 # porosity left behind by melt extraction
+    grain_size::Float64 = 3.0e-3 # m, sets the permeability a² φ³ / 1000
+    melt_buoyancy::Float64 = 400.0 # kg/m³, melt lighter than its residue
+    magma_viscosity::Float64 = 1.0 # Pa s, percolating basaltic melt
+    density_crossover::Float64 = 1.5e10 # Pa: deeper melts are denser than their residue
+    outgassing::Float64 = 0.5 # fraction of extracted volatiles erupted at the surface
+    nitrogen_pressure::Float64 = 1.0e5 # Pa of inert background gas
 end
 
 surface_gravity(p::PhysicalPlanet) = 4π / 3 * GRAVITATIONAL_CONSTANT * p.mean_density * p.radius
