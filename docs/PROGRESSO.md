@@ -283,3 +283,66 @@ Em 64³, semente 42, passo 120, a fração líquida em massa da esfera foi
 92,09% estava fundido. Do inventário de silicato, 66,35%. A temperatura
 média passou de 0,71214 para 0,71094. O teste de retomada em 12³ reproduziu
 exatamente as temperaturas e a composição das duas esferas.
+
+## Decaimento ligado à química
+
+`DecayChain` liga uma fonte de calor a um par de traçadores pai → filho. Em cada
+célula, o pai decai por exp(−λ dt) com λ = ln 2 / meia-vida. O inventário decaído
+vai para o filho, e o calor `heat × decaído` entra na entalpia da própria célula.
+Os testes verificam o decaimento exato, a soma pai + filho constante, a
+equivalência entre dividir ou não o intervalo e o fechamento do balanço térmico
+em passos acoplados com convecção. Os emissores são hipotéticos. A afinidade usa
+a partição de equilíbrio dos traçadores passivos. Sólido e líquido do silicato
+ainda não se movem um em relação ao outro, por isso a incompatibilidade (preferência
+pelo líquido) não altera o transporte.
+
+Experimento em examples/decay.jl: 64³, semente 42, configuração mobility.toml e
+240 passos do modelo direto. O inventário inicial do pai é igual nos três
+emissores, com potência inicial 7 × 10⁻⁴ por célula e passo e meia-vida de 240
+passos. Valores no passo 240:
+
+| Empuxo composicional | Caso | T média | T em r ≤ 0,3 | Raio médio do metal | Raio médio do pai | Metal: radial / lateral |
+|---|---|---:|---:|---:|---:|---:|
+| 0 | sem fonte | 0,59336 | 0,99519 | 0,59027 | — | 0,906 / 0,365 |
+| 0 | siderófilo (20) | 0,66523 | 1,16806 | 0,62951 | 0,6475 | 0,646 / 0,511 |
+| 0 | neutro (1) | 0,65796 | 1,11271 | 0,61324 | 0,7502 | 0,740 / 0,497 |
+| 0 | litófilo (0,01) | 0,65346 | 1,08261 | 0,60509 | 0,8115 | 0,793 / 0,474 |
+| 8 | sem fonte | 0,59632 | 0,99588 | 0,57885 | — | 1,025 / 0,087 |
+| 8 | siderófilo (20) | 0,68279 | 1,18129 | 0,57800 | 0,6039 | 1,029 / 0,088 |
+| 8 | neutro (1) | 0,66810 | 1,11687 | 0,57776 | 0,7502 | 1,030 / 0,088 |
+| 8 | litófilo (0,01) | 0,66077 | 1,08485 | 0,57764 | 0,8231 | 1,031 / 0,088 |
+
+A coluna radial/lateral é `heterogeneity(s, s.metal)` em relação à média global.
+Na partida, o ruído dá 0,0005 / 0,039.
+
+**Artefato identificado sem empuxo composicional.** Com empuxo só térmico, a fonte
+siderófila afastou o metal do centro (0,630 contra 0,590). Sem convecção
+(buoyancy = 0), os três casos terminaram com raio 0,578, iguais entre si. A causa é
+que o metal aquecido ganhava empuxo positivo, porque o modelo não representava
+o peso do próprio metal. Com `compositional_buoyancy = 8`, a diferença desaparece:
+raios entre 0,5776 e 0,5789. A heterogeneidade lateral do metal cai para 0,088 e a
+radial aumenta, ou seja, o metal se organiza em camadas. Resultados térmicos com
+empuxo composicional 0 continuam idênticos bit a bit aos das versões anteriores.
+
+O calor segue a química, como esperado. O emissor siderófilo concentra-se no
+metal (correlação pai–metal 0,99998) e aquece o centro, com T = 1,181 em r ≤ 0,3.
+O litófilo fica no silicato externo (correlação −0,99994; raio médio do pai 0,823)
+e aquece menos o centro, com T = 1,085. O neutro permanece uniforme: o raio
+médio do pai é 0,7502 em todos os passos, um teste de que o transporte não cria
+concentração espúria.
+
+**Limites.** O coeficiente 8 é um ensaio de sensibilidade. Com os parâmetros
+exploratórios do InteriorModel (razão de densidade 2, expansão 0,03), a razão
+física entre os empuxos composicional e térmico seria da ordem de 0,69 / 0,03 ≈ 23,
+o que daria um coeficiente de cerca de 46. Em 32³ esse valor gerou fluxos fortes e
+mais mistura numérica do esquema upwind: o raio do metal subiu para 0,587. O
+efeito do artefato também depende da resolução: em 32³ a diferença entre siderófilo
+e sem fonte foi de apenas 0,0002. Antes de calibrar o coeficiente, é preciso um esquema de advecção
+menos difusivo e uma comparação 64³ × 128³.
+
+A subtração do empuxo composicional usa a média sobre as células com o mesmo
+n²r², que é um inteiro. Qualquer estratificação radial, estável ou invertida, fica
+em equilíbrio discreto. Uma instabilidade de Rayleigh–Taylor só cresce a partir de
+perturbações laterais, que o ruído inicial fornece. Em grupos pequenos (8 a 48
+células perto do centro), parte do ruído é absorvida pela média. A temperatura
+continua usando a esfera de referência condutiva, e não essa subtração.
