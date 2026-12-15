@@ -1,0 +1,285 @@
+# Resolved solid convection and surface tectonics in the physical mode.
+#
+# The flow is Darcy's law with the physical viscosity, u = (ℓ²/η)(Δρ g - ∇p),
+# a Stokes proxy in which ℓ sets the convective velocity scale. Buoyancy is the
+# lateral anomaly of potential temperature against its shell mean (a radial
+# density profile is a gradient and is removed by the projection anyway).
+# Viscosity is floored at `convection_viscosity`: faster (molten) regions keep
+# mixing through the eddy diffusivity. Metal-rich cells (the core) do not take
+# part. Where liquid water exists, the lithosphere is weakened to
+# `plate_viscosity` (a mobile lid); otherwise it stays a stagnant lid.
+#
+# Energy is carried as H - Γ (potential enthalpy), so rising material cools
+# adiabatically. The surface velocity of the top cells then carries the crust
+# map, which erodes and floats isostatically; the ocean fills the lowest ground.
+
+mutable struct TectonicState{A,C}
+    thetabar::A # shell-mean potential temperature, per cell
+    ve::C # surface velocity east, cells per step
+    vn::C # north
+    theta::C # potential-temperature anomaly below the lid
+    shell_theta::Vector{Float64}
+    substeps::Int
+    peak::Float64 # largest cell outflow per step
+    elevation::Matrix{Float64} # m, relative to the mean
+    level::Float64 # sea level, m
+    land::Float64 # land area fraction
+    speed::Float64 # rms surface speed, m/yr
+    delaminated::Float64 # m³ of crust returned to the mantle
+    felsic::Matrix{Float64} # m of continental crust (part of the crust map)
+end
+
+function tectonic_state(backend, n, ::Type{F}) where {F}
+    m() = KA.zeros(backend, F, 2n, 4n)
+    TectonicState(
+        KA.zeros(backend, F, n, n, n),
+        m(),
+        m(),
+        m(),
+        zeros(n ÷ 2),
+        0,
+        0.0,
+        zeros(2n, 4n),
+        0.0,
+        1.0,
+        0.0,
+        0.0,
+        zeros(2n, 4n),
+    )
+end
+
+@inline function darcy_mobility(logeta, M, I, c, n, weaken)
+    F = eltype(M)
+    @inbounds M[I] > F(0.5) && return c.wfloor
+    @inbounds le = max(logeta[I], c.log_floor)
+    if weaken
+        x = cell_coord(I[1], n, F)
+        y = cell_coord(I[2], n, F)
+        z = cell_coord(I[3], n, F)
+        if one(F) - sqrt(x * x + y * y + z * z) < c.plate_depth
+            le = min(le, c.log_plate)
+        end
+    end
+    max(c.scale * exp(-le), c.wfloor)
+end
+
+@inline function darcy_axis!(
+    U, W, T, Gm, Tb, logeta, M, G, mask, c, n, omega2, weaken, I, ::Val{d}
+) where {d}
+    F = eltype(T)
+    J = shift(I, d, 1)
+    u = zero(F)
+    w = zero(F)
+    @inbounds if active(mask, I, n) && active(mask, J, n)
+        a = darcy_mobility(logeta, M, I, c, n, weaken)
+        b = darcy_mobility(logeta, M, J, c, n, weaken)
+        w = 2a * b / (a + b)
+        anomaly = ((T[I] - Gm[I] - Tb[I]) + (T[J] - Gm[J] - Tb[J])) / 2
+        g = face_gravity(G, I, J, d, omega2, true)
+        u = w * axis_coord(I[d], n, F) * anomaly * g
+    end
+    @inbounds U[I] = u
+    @inbounds W[I] = w
+end
+
+@kernel function darcy_faces!(
+    U1, U2, U3, W1, W2, W3, T, Gm, Tb, logeta, M, G, mask, c, n, omega2, weaken
+)
+    I = @index(Global, Cartesian)
+    args = (T, Gm, Tb, logeta, M, G, mask, c, n, omega2, weaken, I)
+    darcy_axis!(U1, W1, args..., Val(1))
+    darcy_axis!(U2, W2, args..., Val(2))
+    darcy_axis!(U3, W3, args..., Val(3))
+end
+
+@kernel function shift_energy!(H, G, mask, sign)
+    I = @index(Global, Cartesian)
+    @inbounds if mask[I] != 0x00
+        H[I] += sign * G[I]
+    end
+end
+
+@inline ray_index(r, d, n, ::Type{F}) where {F} =
+    clamp(unsafe_trunc(Int, floor((r * d + one(F)) * F(n) / 2)) + 1, 1, n)
+@inline ray_cell(r, dx, dy, dz, n, ::Type{F}) where {F} =
+    CartesianIndex(ray_index(r, dx, n, F), ray_index(r, dy, n, F), ray_index(r, dz, n, F))
+@inline function cell_velocity(U, I, n, d)
+    K = shift(I, d, -1)
+    @inbounds (U[I] + (inside(K, n) ? U[K] : zero(eltype(U)))) / 2
+end
+
+# Velocity of the outermost cell under each map pixel (cells per step, east
+# and north) and the potential-temperature anomaly a few cells below it.
+@kernel function surface_flow!(VE, VN, TH, U1, U2, U3, T, Gm, Tb, mask, n)
+    j, k = @index(Global, NTuple)
+    F = eltype(VE)
+    nlat, nlon = size(VE)
+    lat = (F(j) - F(0.5)) / F(nlat) * F(π) - F(π) / 2
+    lon = (F(k) - F(0.5)) / F(nlon) * 2 * F(π)
+    dx, dy, dz = cos(lat) * cos(lon), cos(lat) * sin(lon), sin(lat)
+    step = one(F) / F(2n)
+    r = one(F)
+    I = ray_cell(r, dx, dy, dz, n, F)
+    while mask[I] == 0x00 && r > step
+        r -= step
+        I = ray_cell(r, dx, dy, dz, n, F)
+    end
+    vx = cell_velocity(U1, I, n, 1)
+    vy = cell_velocity(U2, I, n, 2)
+    vz = cell_velocity(U3, I, n, 3)
+    @inbounds VE[j, k] = -sin(lon) * vx + cos(lon) * vy
+    @inbounds VN[j, k] = -sin(lat) * cos(lon) * vx - sin(lat) * sin(lon) * vy + cos(lat) * vz
+    K = ray_cell(max(r - 4step, step), dx, dy, dz, n, F)
+    @inbounds TH[j, k] = mask[K] != 0x00 ? T[K] - Gm[K] - Tb[K] : zero(F)
+end
+
+convection_on(run) = !isnothing(run.phys.flow) && run.physics.planet.convection_length > 0
+
+"Darcy fluxes for this step, projected divergence-free; returns the substeps."
+function convection_faces!(run, dts)
+    convection_on(run) || return 0
+    ph, s, n = run.phys, run.s, run.n
+    F = float_type(run)
+    p = run.physics.planet
+    q = ph.q
+    t = ph.flow
+    copyto!(run.group_a, F.(t.shell_theta[run.group_shell]))
+    launch(
+        run,
+        scatter_groups!,
+        t.thetabar,
+        run.tmp,
+        run.group_a,
+        run.group_a,
+        run.perm,
+        run.starts;
+        ndrange=run.groups,
+    )
+    l = p.convection_length
+    scale = l^2 * Float64(dts) / Float64(q.dx) * Float64(q.rho * q.alpha * q.gs * q.Ts)
+    c = (;
+        scale=F(scale),
+        log_floor=F(log(p.convection_viscosity)),
+        log_plate=F(log(p.plate_viscosity)),
+        plate_depth=F(p.plate_thickness / p.radius),
+        wfloor=F(scale * 1e-30),
+    )
+    v = ph.vol
+    weaken = !isnothing(v) && v.ocean > 0
+    launch(
+        run,
+        darcy_faces!,
+        run.U...,
+        run.W...,
+        s.T,
+        ph.gamma,
+        t.thetabar,
+        ph.logeta,
+        s.metal,
+        s.factor,
+        run.mask,
+        c,
+        n,
+        F(s.centrifugal),
+        weaken,
+    )
+    update!(run.backend, run.multigrid)
+    tally!(run, :pressure, solve_projection!(run, run.pressure, run.U; warm=true))
+    launch(run, outflow!, run.tmp, run.U..., n)
+    peak = Float64(maximum(run.tmp))
+    isfinite(peak) || error("nonfinite mantle flow")
+    t.peak = peak
+    limit = 0.8 * 64
+    if peak > limit # throttle; the adaptive step shrinks for the next one
+        for U in run.U
+            U .*= F(limit / peak)
+        end
+        peak = limit
+    end
+    t.substeps = peak == 0 ? 0 : max(1, ceil(Int, peak / 0.8))
+    # Sample the surface now: later stages reuse the face arrays as scratch.
+    launch(
+        run,
+        surface_flow!,
+        t.ve,
+        t.vn,
+        t.theta,
+        run.U...,
+        s.T,
+        ph.gamma,
+        t.thetabar,
+        run.mask,
+        n;
+        ndrange=size(t.ve),
+    )
+    t.substeps
+end
+
+"Advect potential enthalpy, metal, tracers and depletion with the Darcy flow."
+function convect_physical!(run)
+    convection_on(run) || return nothing
+    t = run.phys.flow
+    k = t.substeps
+    k == 0 && return nothing
+    s, ph = run.s, run.phys
+    F = float_type(run)
+    launch(run, shift_energy!, s.H, ph.gamma, run.mask, -one(F))
+    fields = [s.H, s.metal, (x.mass for x in s.tracers)...]
+    isnothing(ph.vol) || push!(fields, ph.vol.depleted)
+    for _ in 1:k, Q in fields
+        advect_field!(run, Q, F(k))
+    end
+    launch(run, shift_energy!, s.H, ph.gamma, run.mask, one(F))
+    nothing
+end
+
+"Carry, erode and float the crust map; place the ocean."
+function surface_tectonics!(run, dt)
+    convection_on(run) || return nothing
+    v = run.phys.vol
+    (isnothing(v) || v.ocean_depth > 0) && return nothing
+    t, ph, s, n = run.phys.flow, run.phys, run.s, run.n
+    p = run.physics.planet
+    F = float_type(run)
+    unit = Float64(ph.q.dx) / dt # cells per step → m/yr
+    ve = Float64.(Array(t.ve)) .* unit
+    vn = Float64.(Array(t.vn)) .* unit
+    theta = Float64.(Array(t.theta)) .* Float64(ph.q.Ts)
+    area = Float64.(Array(v.area))
+    h = Float64.(Array(v.crust))
+    R = p.radius
+    surf = p.surface
+    t.speed = sqrt(sum((ve .^ 2 .+ vn .^ 2) .* area) / sum(area))
+    h = PG.advect_crust(h, ve, vn, dt, R, area)
+    felsic = min.(PG.advect_crust(t.felsic, ve, vn, dt, R, area), h)
+    d = PG.differentiate(h, felsic, surf, dt)
+    c = PG.collapse(d.h, d.felsic, surf, area)
+    h, felsic = c.h, c.felsic
+    sunk = sum(d.sunk .* area)
+    t.delaminated += sunk
+    if sunk > 0
+        # The foundered crust re-fertilizes the shallow mantle it mixes into.
+        depth = p.density_crossover / (p.silicate_density * PG.surface_gravity(p))
+        shallow = 4π / 3 * (R^3 - (R - depth)^3)
+        shallow > 0 && (v.depleted .= max.(v.depleted .- F(sunk / shallow), zero(F)))
+    end
+    volume = v.ocean / 1000
+    z = PG.isostatic_elevation(h, theta, surf, area; felsic)
+    level = PG.sea_level(z, area, volume)
+    eroded = PG.erode(h, z, level, surf, dt, R, area)
+    # Erosion mixes the two crusts: felsic follows the total, keeping its volume.
+    share = map((a, b) -> b > 0 ? a / b : 0.0, felsic, h)
+    felsic = share .* eroded
+    total = sum(felsic .* area)
+    total > 0 && (felsic .*= sum(c.felsic .* area) / total)
+    h = eroded
+    felsic = min.(felsic, h)
+    z = PG.isostatic_elevation(h, theta, surf, area; felsic)
+    level = PG.sea_level(z, area, volume)
+    t.felsic = felsic
+    copyto!(v.crust, eltype(v.crust).(h))
+    t.elevation = z
+    t.level = level
+    t.land = sum(area[z .> level]) / sum(area)
+    nothing
+end

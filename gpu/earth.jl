@@ -68,7 +68,7 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
     steps = 0
     mkpath(joinpath(dir, "surface"))
     open(joinpath(dir, "metrics.csv"), "w") do io
-        header = "step,years,dt,heat_flow_TW,heat_pipe_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,magma_ocean_depth,H2O_bar,CO2_bar,crust_mean_km,crust_max_km,climate_T,ocean_km,carbonates_bar,wall_seconds"
+        header = "step,years,dt,heat_flow_TW,heat_pipe_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,magma_ocean_depth,H2O_bar,CO2_bar,N2_bar,crust_mean_km,crust_max_km,climate_T,ocean_km,carbonates_bar,land_fraction,highest_km,deepest_km,plate_speed_cm_yr,delaminated_km,escaped_ocean_km,wall_seconds"
         println(io, header)
         flow = pipe = dt = 0.0
         for (k, target) in enumerate(times)
@@ -82,10 +82,21 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
             v = f.volatiles
             d = earth_metrics(p, c, a)
             bar = surface_pressure.(Ref(p), v.atmosphere) ./ 1e5
-            crust = (v.crust_volume / (4π * p.radius^2) / 1e3, maximum(v.crust) / 1e3)
+            area = map_areas(size(v.crust)..., p.radius)
+            crust = (sum(v.crust .* area) / sum(area) / 1e3, maximum(v.crust) / 1e3)
+            sf = f.surface
+            relief = sf.elevation .- sf.sea_level
+            tect = (
+                sf.land,
+                maximum(relief) / 1e3,
+                minimum(relief) / 1e3,
+                sf.speed * 100,
+                sf.delaminated / sum(area) / 1e3,
+            )
             wall = (time_ns() - started) / 1e9
             ocean = v.ocean / 1000 / (4π * p.radius^2) / 1e3 # km of liquid water
             carbonates = surface_pressure(p, v.crust_store[2]) / 1e5
+            escaped = v.escaped / 1000 / sum(area) / 1e3 # km of global water layer
             row = (
                 steps,
                 f.time,
@@ -99,6 +110,8 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
                 v.surface_temperature,
                 ocean,
                 carbonates,
+                tect...,
+                escaped,
                 wall,
             )
             println(io, join(row, ','))
@@ -127,7 +140,15 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
                 r3(bar[2]),
                 " bar  crosta=",
                 r3(crust[1]),
-                " km  (",
+                " km  terra=",
+                r3(tect[1]),
+                "  relevo ",
+                r3(tect[3]),
+                "..",
+                r3(tect[2]),
+                " km  placas ",
+                r3(tect[4]),
+                " cm/ano  (",
                 round(wall; digits=1),
                 " s)",
             )
@@ -139,11 +160,12 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
                 "volatiles" => v.names,
                 "atmosphere_kg" => v.atmosphere,
                 "crust_store_kg" => v.crust_store,
+                "sea_level_m" => sf.sea_level,
             )
             PlanetGenesis.write_container(
                 joinpath(dir, "surface", replace(snapshot_name(k - 1), "state" => "surface")),
                 meta,
-                ["crust" => v.crust],
+                ["crust" => v.crust, "elevation" => sf.elevation],
             )
         end
     end

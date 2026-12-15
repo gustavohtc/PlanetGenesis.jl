@@ -23,6 +23,7 @@ mutable struct Volatiles{A,C}
     weathered::Float64 # kg CO₂ drawn into carbonates, cumulative
     conductance::Float64 # W/m²/K, interior to surface (area mean)
     top_temperature::Float64 # K, conductance-weighted top cells
+    escaped::Float64 # kg of water lost to space (its hydrogen), cumulative
 end
 
 function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, ::Type{F}) where {F}
@@ -47,6 +48,7 @@ function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, ::Type{F}) wher
         0.0,
         0.0,
         p.surface_temperature,
+        0.0,
     )
 end
 
@@ -100,6 +102,20 @@ function climate_update!(run, dt, heat_flow)
         v.weathered += drawn
     end
     v.surface_temperature = temperature(isnothing(col.k) ? 0.0 : v.atmosphere[col.k])
+    if !isnothing(col.w) && v.atmosphere[col.w] > 0
+        # Hydrogen escape; its oxygen is left to oxidize the crust (tallied).
+        w = col.w
+        T = v.surface_temperature
+        vapor = PG.water_split(c, T, v.atmosphere[w], col.area, g).vapor
+        moles(i) = (i == w ? vapor : v.atmosphere[i]) / PG.molar_mass(p.volatiles[i].name)
+        total = sum(moles, eachindex(p.volatiles))
+        fraction = total > 0 ? moles(w) / total : 0.0
+        mass = p.mean_density * 4π / 3 * p.radius^3
+        lost = min(PG.escape_rate(c, run.time, T, fraction, p.radius, mass) * dt, v.atmosphere[w])
+        v.atmosphere[w] -= lost
+        v.escaped += lost
+    end
+    col = surface_columns(p, v)
     v.ocean = PG.water_split(c, v.surface_temperature, col.W * col.area, col.area, g).ocean
     nothing
 end

@@ -963,7 +963,21 @@ function PG.device_fetch(run::DeviceRun)
             surface_temperature=v.surface_temperature,
             ocean=v.ocean,
             weathered=v.weathered,
+            escaped=v.escaped,
         )
     end
-    (; state=s, tracers, reference, time=run.time, volatiles)
+    surface = if isnothing(run.phys) || isnothing(run.phys.flow)
+        nothing
+    else
+        t = run.phys.flow
+        (;
+            elevation=copy(t.elevation),
+            sea_level=t.level,
+            land=t.land,
+            speed=t.speed,
+            delaminated=t.delaminated,
+            felsic=copy(t.felsic),
+        )
+    end
+    (; state=s, tracers, reference, time=run.time, volatiles, surface)
 end

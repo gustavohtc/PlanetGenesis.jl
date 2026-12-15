@@ -68,3 +68,83 @@ end
     @test weathering_rate(c, 300.0, 40.0, 1.0) > weathering_rate(c, 290.0, 40.0, 1.0)
     @test recycling_rate(c, 1e20, c.reference_heat_flow) ≈ 1e20 / c.recycling_time
 end
+
+@testset "Surface tectonics" begin
+    R = 6.371e6
+    nlat, nlon = 32, 64
+    area = map_areas(nlat, nlon, R)
+    @test sum(area) ≈ 4π * R^2
+    lat = [PlanetGenesis.pixel_latitude(j, nlat) for j in 1:nlat, _ in 1:nlon]
+    lon = [PlanetGenesis.pixel_longitude(k, nlon) for _ in 1:nlat, k in 1:nlon]
+    # Solid-body rotation about the pole: no divergence, the crust only moves.
+    w = 1e-9 # rad/yr
+    ve = w * R .* cos.(lat)
+    vn = zero(ve)
+    @test maximum(abs, map_divergence(ve, vn, R)) < 1e-15
+    h = 3e4 .+ 1e4 .* exp.(-((lon .- π) .^ 2 .+ lat .^ 2) ./ 0.1)
+    moved = advect_crust(h, ve, vn, π / 2 / w, R, area) # a quarter turn
+    @test sum(moved .* area) ≈ sum(h .* area)
+    peak = argmax(moved)
+    @test abs(lon[peak] - (π + π / 2)) < 0.15
+    @test maximum(moved) > 3.8e4 # little numerical spreading
+    # Convergence toward the equator thickens it there.
+    vc = -1e-2 .* sin.(2 .* lat) # m/yr, toward the equator
+    thick = advect_crust(fill(3e4, nlat, nlon), zero(vc), vc, 2e8, R, area)
+    @test sum(thick .* area) ≈ 3e4 * sum(area)
+    @test thick[nlat ÷ 2, 1] > 4e4 > 3e4 > thick[3, 1]
+    # Isostasy, erosion and sea level.
+    s = Surface()
+    z = isostatic_elevation(thick, zero(thick), s, area)
+    @test sum(z .* area) ≈ 0 atol = 1e-6 * sum(area)
+    eroded = erode(thick, z, -Inf, s, 1e8, R, area)
+    @test sum(eroded .* area) ≈ sum(thick .* area)
+    @test maximum(eroded) < maximum(thick)
+    volume = 1.4e18
+    level = sea_level(z, area, volume)
+    @test sum(max.(level .- z, 0) .* area) ≈ volume rtol = 1e-8
+    @test any(z .> level) && any(z .< level) # land and sea
+end
+
+@testset "Atmospheric escape" begin
+    c = Climate()
+    R, M = 6.371e6, 5.97e24
+    # The young Sun is far brighter in XUV; today's flux is ~4.6 erg/s/cm².
+    @test xuv_flux(c, 0.0) > 50 * xuv_flux(c, 4.5e9)
+    @test xuv_flux(c, 4.5e9) ≈ 4.4e-3 rtol = 0.1
+    # A cold trap keeps the modern loss negligible (< 1 m of ocean per Gyr);
+    # a moist greenhouse loses oceans, but no faster than the XUV allows.
+    area = 4π * R^2
+    today = escape_rate(c, 4.5e9, 288.0, 0.01, R, M) * 1e9 / 1000 / area
+    @test today < 1
+    hot = escape_rate(c, 1e7, 360.0, 0.3, R, M)
+    @test hot > 1e3 * escape_rate(c, 1e7, 288.0, 0.3, R, M)
+    @test escape_rate(c, 1e7, 600.0, 0.9, R, M) ≈ escape_rate(c, 1e7, 700.0, 0.9, R, M)
+    @test escape_rate(c, 0.0, 400.0, 0.0, R, M) == 0
+end
+
+@testset "Continental crust" begin
+    s = Surface()
+    h = [3e4, 5e4, 9e4, 9e4]
+    felsic = [0.0, 0.0, 0.0, 8e4]
+    d = differentiate(h, felsic, s, 1e8)
+    @test d.felsic[1] == 0 # thin crust stays mafic
+    @test d.felsic[2] > 0 # thickened crust remelts into felsic
+    @test d.h[3] ≈ s.max_crust # mafic root founders
+    @test d.h .+ d.sunk ≈ h # nothing created
+    @test d.felsic[4] >= 8e4 && d.h[4] >= 8e4 # continents do not founder
+    # At equal thickness felsic crust stands higher.
+    z = isostatic_elevation([4e4, 4e4], [0.0, 0.0], s, [1.0, 1.0]; felsic=[4e4, 0.0])
+    @test z[1] - z[2] ≈ 4e4 * (s.crust_density - s.felsic_density) / s.mantle_density
+end
+
+@testset "Orogenic collapse" begin
+    s = Surface()
+    area = map_areas(8, 16, 6.371e6)
+    h = fill(3e4, 8, 16)
+    h[4, 5] = 3e5
+    felsic = copy(h)
+    c = collapse(h, felsic, s, area)
+    @test maximum(c.h) <= s.max_crust * (1 + 1e-6)
+    @test sum(c.h .* area) ≈ sum(h .* area)
+    @test sum(c.felsic .* area) ≈ sum(felsic .* area)
+end

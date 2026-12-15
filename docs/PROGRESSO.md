@@ -492,3 +492,101 @@ Resultado em 64³ (`gpu/earth.jl`, 130 s):
 
 A célula de 200 km no topo encurta o oceano de magma em relação à literatura
 (~1 milhão de anos).
+
+## Etapa D — convecção do manto, placas, relevo e bacias oceânicas
+
+A difusividade turbulenta das etapas anteriores transporta calor, mas deixa o
+manto quase esférico: a variação lateral era de 4 a 13 K e seguia os eixos da
+grade cúbica. O relevo precisa de convecção resolvida.
+
+**Convecção** (`ext/device/tectonics.jl`). É fluxo de Darcy com a viscosidade
+física, u = (ℓ²/η)(Δρg − ∇p), usado como substituto de Stokes. ℓ = 400 km
+(`convection_length`) dá placas de 2–5 cm/ano.
+
+- O empuxo é a anomalia lateral de temperatura potencial em relação à média da
+  casca.
+- A viscosidade tem piso de 1e20 Pa·s (astenosfera). Regiões mais fluidas
+  continuam misturando pela difusividade turbulenta.
+- O núcleo (célula com mais de 50% de metal) não participa.
+- A energia é transportada como H − Γ, então o material que sobe esfria
+  adiabaticamente.
+- A projeção usa o multigrid já existente.
+
+**Tampa móvel.** Onde há água líquida, a litosfera (150 km) é enfraquecida para
+1e22 Pa·s. Sem água, a viscosidade de 1e25 deixa uma tampa estagnada. Esse
+vínculo entre água e tectônica de placas é uma hipótese da literatura, imposta
+aqui como regra.
+
+**Superfície** (`src/Tectonics.jl`, testável no host). A velocidade tangencial
+das células do topo transporta o mapa de crosta.
+
+- O transporte é semi-Lagrangiano em grandes círculos, mais o espessamento
+  −h∇·v, com volume conservado exatamente.
+- A crosta engrossa sobre as descidas (cinturões de montanhas) e afina sobre
+  as subidas.
+- Crosta mais espessa que 70 km vira eclogito e delamina, voltando ao manto.
+  Isso recicla a crosta e limita a altura das montanhas.
+- Crosta continental: onde a crosta passa de 40 km, a crosta máfica refunde e
+  vira félsica (5e-9/ano do excesso). A crosta félsica é mais leve (2700 kg/m³)
+  e não delamina, então os continentes se acumulam ao longo do tempo.
+- Colapso gravitacional: a crosta acima de 70 km escoa para os vizinhos.
+- A crosta delaminada devolve fertilidade ao manto raso, então a produção de
+  crosta não para quando a fonte original se esgota.
+- A erosão difunde o relevo: 100 m²/ano em terra, 10 m²/ano no fundo do mar.
+- A elevação vem da isostasia de Airy (crosta máfica 2900, félsica 2700, manto
+  3300 kg/m³) mais a
+  flutuação térmica do manto logo abaixo.
+- O oceano (Etapa C) enche as terras mais baixas até o nível que contém seu
+  volume.
+
+O visualizador `examples/view_surface.jl` gera `superficie.html`, com globo
+girando, mapa, linha do tempo e métricas.
+
+Sem crosta continental e sem refertilização, toda a crosta acabava reciclada e
+o planeta terminava como um mundo-oceano.
+
+## Etapa E — nitrogênio desgaseificado e escape atmosférico
+
+- O N₂ deixa de ser um fundo fixo de 1 bar e vira o terceiro volátil:
+  - 2 ppm no silicato;
+  - lei de Henry em fundidos oxidados, 1,1×10⁻¹²/Pa (Libourel et al. 2003);
+  - partição sólido/fundido de 0,01 (amônio retido nos minerais).
+- Escape de hidrogênio da água: o menor entre dois limites.
+  - O limite de difusão. A fração de vapor acima da armadilha fria é 3×10⁻⁶
+    a 288 K e cresce e-vezes a cada 7,5 K, o que dá a estufa úmida perto de
+    340 K. Já o fluxo de difusão vale 2,5×10¹⁷ átomos de H/m²/s por unidade
+    dessa fração.
+  - O limite de energia do XUV do Sol jovem (Ribas et al. 2005), com
+    eficiência 0,15.
+- O oxigênio que sobra é contabilizado como oxidando a crosta. A água perdida
+  entra no balanço de massa (`escaped`).
+
+### Resultado em 64³ (`gpu/earth.jl`, 24 min, 11 967 passos)
+
+| | 4,5 bilhões de anos | Terra hoje |
+|---|---|---|
+| Temperatura de superfície | 287 K | 288 K |
+| Oceano (lâmina global) | 3,9 km | 2,7 km |
+| Terra emersa | 41% | 29% |
+| Ponto mais alto / fossa mais funda | +6,4 / −12,8 km | +8,8 / −11 km |
+| Velocidade das placas | 2,5 cm/ano | 2–10 cm/ano |
+| N₂ | 1,47 bar | 0,78 bar |
+| CO₂ | 10 Pa | 40 Pa |
+| Núcleo líquido (fração do raio do núcleo) | 0,45 | ~0,8 (externo) |
+| Água perdida para o espaço | 80 m (quase toda no primeiro milhão de anos) | — |
+
+- O oceano de magma dura alguns milhares de anos.
+- A água condensa em cerca de 1–3 milhões de anos.
+- O intemperismo prende ~135 bar de CO₂ em carbonatos.
+- O oceano cresce com a desgaseificação contínua e os continentes se acumulam.
+
+`julia --project=examples examples/view_surface.jl simulations/earth64` gera
+`superficie.html`, com globo e mapa ao longo do tempo.
+
+Limitações:
+- a resolução é de 100 km por célula;
+- Darcy é só um substituto de Stokes, sem placas rígidas nem falhas;
+- o clima é global (0D);
+- a capacidade térmica é uniforme (o núcleo interno sai grande demais);
+- a fertilidade devolvida pela crosta delaminada é espalhada uniformemente no
+  manto raso.

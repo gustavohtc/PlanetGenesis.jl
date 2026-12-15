@@ -250,7 +250,7 @@ end
     end
     f = device_fetch(run).state
     @test energy(closed, c, f) ≈ e0 rtol = 1e-9
-    @test f.metal == s.metal
+    @test sum(f.metal) ≈ sum(s.metal) rtol = 1e-12 # stirred by the mantle flow, not segregated
     @test run.time > 15 # the adaptive step grew
     # Radiogenic heat only: the energy gain is the integral of the sources.
     hot = PhysicalPlanet(; emissivity=0.0, climate=nothing, droplet_radius=0.0, diapir_radius=0.0)
@@ -312,7 +312,7 @@ end
     run = device_run(cpu, s, c; eltype=Float64, physical=p)
     cell = p.silicate_density * (2p.radius / 16)^3
     budget(v, mask) =
-        [sum(x[mask]) * cell for x in v.concentration] .+ v.atmosphere .+ v.crust_store
+        [sum(x[mask]) * cell for x in v.concentration] .+ v.atmosphere .+ v.crust_store .+ [name == "H2O" ? v.escaped : 0.0 for name in v.names] # lost to space
     f = device_fetch(run)
     initial = budget(f.volatiles, f.state.mask)
     @test initial ≈ [x.initial for x in p.volatiles] .* sum(1 .- s.metal[s.mask]) * cell
@@ -330,11 +330,65 @@ end
     @test v.crust_volume > 0
     @test 150 < v.surface_temperature < 3000 # from the climate balance
     @test v.ocean >= 0
-    # The crust map integrates exactly to the extracted volume.
+    # The crust map plus the delaminated crust is the extracted volume.
     nlat, nlon = size(v.crust)
     area = [
         p.radius^2 * (2π / nlon) * (sin(-π / 2 + j * π / nlat) - sin(-π / 2 + (j - 1) * π / nlat))
         for j in 1:nlat
     ]
-    @test sum(v.crust .* area) ≈ v.crust_volume rtol = 1e-10
+    @test sum(v.crust .* area) + f.surface.delaminated ≈ v.crust_volume rtol = 1e-8
+end
+
+@testset "Mantle convection and surface" begin
+    cpu = KernelAbstractions.CPU()
+    function energy(p, c, s)
+        fields = interior_fields(s, c, physical_interior(p))
+        sum(phase_energy(s, c, phase_fields(s, c, fields.pressure, physical_melting(p)))[s.mask])
+    end
+    # Closed planet with a lateral thermal anomaly: the Darcy flow moves
+    # energy, metal and volatiles without creating or destroying them.
+    closed = PhysicalPlanet(;
+        emissivity=0.0, climate=nothing, isotopes=Isotope[], droplet_radius=0.0, diapir_radius=0.0
+    )
+    c = physical_config(closed, 16)
+    s = physical_state(closed, c)
+    n = 16
+    for i in 1:n, j in 1:n, k in 1:n
+        x = (2i - 1 - n) / n
+        s.mask[i, j, k] && x > 0.3 && (s.temperature[i, j, k] += 0.05)
+    end
+    run = device_run(cpu, s, c; eltype=Float64, physical=closed)
+    f0 = device_fetch(run)
+    e0 = energy(closed, c, f0.state)
+    cell = closed.silicate_density * (2closed.radius / 16)^3
+    budget(v) =
+        [sum(x) for x in v.concentration] .* cell .+ v.atmosphere .+ v.crust_store .+
+        [name == "H2O" ? v.escaped : 0.0 for name in v.names]
+    mass0 = budget(f0.volatiles)
+    moved = 0
+    for _ in 1:10
+        device_step!(run)
+        moved += run.phys.flow.substeps
+    end
+    f = device_fetch(run)
+    @test moved > 0 # the mantle convects
+    @test run.phys.flow.peak > 0
+    @test energy(closed, c, f.state) ≈ e0 rtol = 1e-9
+    @test sum(f.state.metal) ≈ sum(s.metal) rtol = 1e-12
+    @test budget(f.volatiles) ≈ mass0 rtol = 1e-8
+    # Earth-like planet: after the magma ocean the surface has relief, the
+    # ocean fills the low ground and crust never exceeds the eclogite limit.
+    p = PhysicalPlanet()
+    c = physical_config(p, 16)
+    run = device_run(cpu, physical_state(p, c), c; eltype=Float64, physical=p)
+    while run.time < 3e7
+        device_step!(run)
+    end
+    f = device_fetch(run)
+    sf = f.surface
+    @test f.volatiles.ocean > 0
+    @test 0 < sf.land < 1
+    @test maximum(sf.elevation) > sf.sea_level > minimum(sf.elevation)
+    @test maximum(f.volatiles.crust) <= p.surface.max_crust * (1 + 1e-6)
+    @test sf.speed > 0
 end

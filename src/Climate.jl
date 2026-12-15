@@ -31,6 +31,12 @@ Base.@kwdef struct Climate
     reference_heat_flow::Float64 = 4.7e13 # W
     freezing::Float64 = 273.15
     critical::Float64 = 647.0
+    # Hydrogen escape from water: the smaller of the diffusion limit through
+    # the cold trap and the energy limit of the young Sun's XUV.
+    stratosphere_water::Float64 = 3.0e-6 # mixing ratio above the cold trap at 288 K
+    moist_scale::Float64 = 7.5 # K: e-folding of that ratio (moist greenhouse near 340 K)
+    diffusion_limit::Float64 = 2.5e17 # H atoms m⁻² s⁻¹ per unit H mixing ratio
+    xuv_efficiency::Float64 = 0.15
 end
 
 # Faint young Sun, Gough (1981): S = S⊙ / (1 + 0.4 (1 - age/age⊙)). The planet
@@ -38,6 +44,29 @@ end
 # solar_age - 4.5e9 + t.
 sun_age(c::Climate, t) = c.solar_age - 4.5e9 + t
 faint_sun(c::Climate, t) = c.solar_constant / (1 + 0.4 * (1 - sun_age(c, t) / c.solar_age))
+
+"""
+XUV flux (W/m²) at 1 AU at model time `t` years (Ribas et al. 2005):
+0.0297 τ^-1.23 with τ the Sun's age in Gyr, saturated below 0.1 Gyr.
+"""
+xuv_flux(c::Climate, t) = 0.0297 * max(sun_age(c, t) / 1e9, 0.1)^-1.23
+
+molar_mass(name) = get(Dict("H2O" => 0.018, "CO2" => 0.044, "N2" => 0.028), name, 0.03)
+
+"""
+Water lost to space (kg/yr) by hydrogen escape, for vapour mole fraction
+`vapor` at the surface and surface temperature T, on a planet of `radius` (m)
+and `mass` (kg).
+"""
+function escape_rate(c::Climate, t, T, vapor, radius, mass)
+    vapor <= 0 && return 0.0
+    above = min(vapor, c.stratosphere_water * exp((T - 288.0) / c.moist_scale))
+    hydrogen = 1.6735575e-27
+    area = 4π * radius^2
+    diffusion = c.diffusion_limit * 2above * area * hydrogen # kg H/s
+    energy = c.xuv_efficiency * π * xuv_flux(c, t) * radius^3 / (GRAVITATIONAL_CONSTANT * mass)
+    min(diffusion, energy) * 9 * SECONDS_PER_YEAR # water: 9 kg per kg of hydrogen
+end
 
 "Saturation vapour pressure of water (Pa), Clausius–Clapeyron with constant L."
 saturation_pressure(T) = 610.78 * exp(5420.0 * (1 / 273.16 - 1 / T))

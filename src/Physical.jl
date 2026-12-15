@@ -40,7 +40,11 @@ end
 # H₂O: ~3 present oceans in the bulk silicate; CO₂: ~150 bar if all degassed.
 # Solubilities in basaltic melt as used in magma-ocean models (Lebrun et al. 2013).
 const EARTH_VOLATILES = (
-    Volatile("H2O", 1.0e-3, 0.01, 6.8e-8, 0.7), Volatile("CO2", 2.0e-4, 0.001, 4.4e-12, 1.0)
+    Volatile("H2O", 1.0e-3, 0.01, 6.8e-8, 0.7),
+    Volatile("CO2", 2.0e-4, 0.001, 4.4e-12, 1.0),
+    # Nitrogen: ~2 ppm in the bulk silicate Earth, Henry's law in oxidized
+    # melts (Libourel et al. 2003), partly kept as ammonium in solids.
+    Volatile("N2", 2.0e-6, 0.01, 1.1e-12, 1.0),
 )
 
 "Partial pressure (Pa) of an atmospheric mass (kg) on the planet surface."
@@ -128,8 +132,14 @@ Base.@kwdef struct PhysicalPlanet
     magma_viscosity::Float64 = 1.0 # Pa s, percolating basaltic melt
     density_crossover::Float64 = 1.5e10 # Pa: deeper melts are denser than their residue
     outgassing::Float64 = 0.5 # fraction of extracted volatiles erupted at the surface
-    nitrogen_pressure::Float64 = 1.0e5 # Pa of inert background gas
     climate::Union{Nothing,Climate} = Climate() # nothing: fixed surface, grey emissivity
+    # Resolved solid convection: Darcy flow u = (ℓ²/η)(Δρ g - ∇p) as a Stokes
+    # proxy, ℓ the `convection_length` (0 turns it off).
+    convection_length::Float64 = 4.0e5 # m: plates move 2-5 cm/yr
+    convection_viscosity::Float64 = 1.0e21 # Pa s floor: faster regions mix by eddies
+    plate_viscosity::Float64 = 1.0e22 # Pa s, lithosphere weakened by water (mobile lid)
+    plate_thickness::Float64 = 1.5e5 # m
+    surface::Surface = Surface()
 end
 
 surface_gravity(p::PhysicalPlanet) = 4π / 3 * GRAVITATIONAL_CONSTANT * p.mean_density * p.radius
