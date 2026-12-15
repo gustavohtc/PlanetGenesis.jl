@@ -33,7 +33,7 @@ function run_traces(dir, control=nothing)
             println(io, join((i, meanr.(traces)..., err), ','))
             if i % c.snapshot_interval == 0
                 if !isnothing(control)
-                    name = "state_" * lpad(i, 8, '0') * ".jls"
+                    name = snapshot_name(i)
                     original = load_snapshot(joinpath(control, "snapshots", name))
                     @assert original.temperature == s.temperature && original.metal == s.metal
                 end
@@ -46,9 +46,9 @@ function run_traces(dir, control=nothing)
             end
         end
     end
-    save_checkpoint(joinpath(dir, "final.jls"), s, c, traces...)
+    save_checkpoint(joinpath(dir, "final.pgs"), s, c, traces...)
     if !isnothing(control)
-        save_snapshot(joinpath(dir, "reference.jls"), r)
+        save_snapshot(joinpath(dir, "reference.pgs"), r)
     end
     mode = isnothing(control) ? "direto" : "referência condutiva"
     template = read(joinpath(@__DIR__, "volume.html"), String)

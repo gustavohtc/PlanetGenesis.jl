@@ -14,7 +14,7 @@ function compare(control, dir)
     stats = Float64[]
     steps = collect(0:(c.snapshot_interval):(c.steps))
     for i in steps
-        file = "state_" * lpad(i, 8, '0') * ".jls"
+        file = snapshot_name(i)
         s = load_snapshot(joinpath(dir, "snapshots", file))
         a = load_snapshot(joinpath(control, "snapshots", file))
         @assert a.iteration == s.iteration == i

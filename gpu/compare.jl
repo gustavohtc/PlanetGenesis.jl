@@ -9,7 +9,7 @@ function compare_runs(a, b)
     for i in unique([collect(0:(c.snapshot_interval):(c.steps)); c.steps])
         errors = Float64[]
         for dir in ("snapshots", "reference")
-            file = "state_" * lpad(i, 8, '0') * ".jls"
+            file = snapshot_name(i)
             x = load_snapshot(joinpath(a, dir, file))
             y = load_snapshot(joinpath(b, dir, file))
             @assert x.iteration == y.iteration == i && x.mask == y.mask

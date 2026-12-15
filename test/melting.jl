@@ -71,8 +71,8 @@ end
     laws = MeltModel(MeltCurve(0.4, 0.6, 0.2), MeltCurve(0.35, 0.65, 0.1))
     step_melting!(s, r, c, model, spin, laws)
     mktempdir() do path
-        a = load_snapshot(save_snapshot(joinpath(path, "s.jls"), s))
-        b = load_snapshot(save_snapshot(joinpath(path, "r.jls"), r))
+        a = load_snapshot(save_snapshot(joinpath(path, "s.pgs"), s))
+        b = load_snapshot(save_snapshot(joinpath(path, "r.pgs"), r))
         step_melting!(s, r, c, model, spin, laws; initial_power=1e-4)
         step_melting!(a, b, c, model, spin, laws; initial_power=1e-4)
         @test s.temperature == a.temperature && s.metal == a.metal

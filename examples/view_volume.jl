@@ -5,7 +5,7 @@ function viewer(dir)
     model, spin = interior_context(dir)
     laws = isfile(joinpath(dir, "melting.toml")) ? melt_context(dir) : nothing
     c = load_config(joinpath(dir, "configuration.toml"))
-    files = sort(filter(x -> endswith(x, ".jls"), readdir(joinpath(dir, "snapshots"); join=true)))
+    files = snapshot_files(joinpath(dir, "snapshots"))
     n = c.resolution
     data = UInt8[]
     steps = Int[]

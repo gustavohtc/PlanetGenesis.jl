@@ -39,8 +39,9 @@ function step_with_balance!(s::Union{PlanetState,VolumeState}, c::Config)
 end
 
 "Total enthalpy, including latent heat for the volume model."
-thermal_content(s, c::Config) = if c.latent_heat == 0
-    thermal_content(s)
-else
-    sum(enthalpy(s.temperature[i], c) for i in eachindex(s.mask) if s.mask[i])
-end
+thermal_content(s, c::Config) =
+    if c.latent_heat == 0
+        thermal_content(s)
+    else
+        sum(enthalpy(s.temperature[i], c) for i in eachindex(s.mask) if s.mask[i])
+    end

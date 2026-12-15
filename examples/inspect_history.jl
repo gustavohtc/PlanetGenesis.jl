@@ -1,6 +1,6 @@
 using PlanetGenesis
 function inspect(dir)
-    files = sort(filter(x -> endswith(x, ".jls"), readdir(joinpath(dir, "snapshots"); join=true)))
+    files = snapshot_files(joinpath(dir, "snapshots"))
     c = load_config(joinpath(dir, "configuration.toml"))
     open(joinpath(dir, "flow.csv"), "w") do io
         println(

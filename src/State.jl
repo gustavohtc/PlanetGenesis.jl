@@ -39,6 +39,9 @@ end
 load_config(path::AbstractString) =
     validate(Config(; (Symbol(k) => v for (k, v) in TOML.parsefile(path))...))
 
+"Distance of each cell center from the disc center, in units of the disc radius."
+disc_radius(n) = [hypot(2 * (i - 0.5) / n - 1, 2 * (j - 0.5) / n - 1) for i in 1:n, j in 1:n]
+
 mutable struct PlanetState
     temperature::Matrix{Float64}
     metal::Matrix{Float64}
@@ -56,7 +59,7 @@ function initialize(c::Config=Config())
     validate(c)
     n = c.resolution
     rng = MersenneTwister(c.seed)
-    radius = [hypot(2 * (i - 0.5) / n - 1, 2 * (j - 0.5) / n - 1) for i in 1:n, j in 1:n]
+    radius = disc_radius(n)
     mask = BitMatrix(radius .<= 1)
     temperature = fill(c.exterior_temperature, n, n)
     metal = zeros(n, n)

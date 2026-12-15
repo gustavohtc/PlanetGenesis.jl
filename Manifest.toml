@@ -2,7 +2,11 @@
 
 julia_version = "1.13.3"
 manifest_format = "2.1"
-project_hash = "36b14b00f8eef3e774158fb17a2e657d717d5e29"
+project_hash = "535bda0dbcdd64c904877e42aca4d3533fc74ecb"
+
+[[deps.CRC32c]]
+uuid = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
+version = "1.11.0"
 
 [[deps.Dates]]
 deps = ["Printf"]
@@ -10,7 +14,7 @@ uuid = "ade2ca70-3891-5945-98fb-dc099432e06a"
 version = "1.11.0"
 
 [[deps.PlanetGenesis]]
-deps = ["Random", "Serialization", "TOML"]
+deps = ["CRC32c", "Random", "Serialization", "TOML"]
 path = "."
 uuid = "f4d13bfa-4e84-44e0-9c48-b1db8af21665"
 version = "0.1.0"

@@ -7,7 +7,7 @@ function thermal_comparison(root)
     data = UInt8[]
     stats = Float64[]
     for step in steps, dir in dirs
-        path = joinpath(root, dir, "snapshots", "state_" * lpad(step, 8, '0') * ".jls")
+        path = joinpath(root, dir, "snapshots", snapshot_name(step))
         s = load_snapshot(path)
         @assert s.iteration == step
         k = n ÷ 2 + 1

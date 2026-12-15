@@ -7,7 +7,7 @@ function compare_sections(root)
     steps = collect(0:(c.snapshot_interval):(c.steps))
     k = n ÷ 2 + 1
     for step in steps, dir in dirs
-        name = "state_" * lpad(step, 8, '0') * ".jls"
+        name = snapshot_name(step)
         s = load_snapshot(joinpath(root, dir, "snapshots", name))
         @assert s.iteration == step && size(s.mask) == (n, n, n)
         for field in (

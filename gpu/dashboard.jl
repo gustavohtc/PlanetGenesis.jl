@@ -16,7 +16,7 @@ function dashboard(cpu, hybrid)
     errors = Float64[]
     steps = unique([collect(0:(c.snapshot_interval):(c.steps)); c.steps])
     function fields(dir, i)
-        s = load_snapshot(joinpath(dir, "snapshots", "state_" * lpad(i, 8, '0') * ".jls"))
+        s = load_snapshot(joinpath(dir, "snapshots", snapshot_name(i)))
         @assert s.iteration == i && size(s.mask) == (n, n, n)
         p = rotating_interior(s, c, model, spin).fields.pressure
         f = phase_fields(s, c, p, laws)

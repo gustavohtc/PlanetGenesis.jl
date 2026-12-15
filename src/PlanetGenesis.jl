@@ -1,7 +1,8 @@
 module PlanetGenesis
 
-using Random, Serialization, TOML
+using CRC32c, Random, Serialization, TOML
 
+export snapshot_name, snapshot_files, migrate_legacy, StorageError
 export save_checkpoint, load_checkpoint, TraceField, step_traced!
 export partition_trace, ReactionNetwork, react
 export TimePolicy, ModelClock, model_time, advance_to!, save_timed_checkpoint, load_timed_checkpoint
@@ -43,6 +44,7 @@ include("SelfGravity.jl")
 include("Rotation.jl")
 include("Melting.jl")
 include("TimeLevels.jl")
+include("Storage.jl")
 include("History.jl")
 
 "Advance one dimensionless step; thermal evolution precedes segregation."

@@ -15,7 +15,17 @@ Para executar a simulação 3D com pressão acelerada via Metal, use uma pasta n
 
 [Instalação, medições e validação](docs/METAL.md). O ambiente padrão continua
 funcionando sem Metal. Para o comparativo desta máquina, abra
-`simulations/metal64/comparacao.html`.
+`simulations/metal64/comparacao.html` (gerado localmente; veja a nota abaixo).
+
+## Desenvolvimento
+
+O código segue o estilo definido em `.JuliaFormatter.toml` (JuliaFormatter 1.x, estilo
+`blue`). Para formatar, use um ambiente à parte para não adicionar dependências ao pacote:
+
+```sh
+julia --project=@formatter -e 'using Pkg; Pkg.add(name="JuliaFormatter", version="1")'
+julia --project=@formatter -e 'using JuliaFormatter; format(["src","ext","test","examples","gpu"])'
+```
 
 ## Primeira execução (Julia 1.10+)
 
@@ -50,7 +60,7 @@ Gera `evolution.mp4` e `final.png`. Os três painéis exibem temperatura, fraç�
 - Troca conservativa de duas fases composicionais idealizadas (metal e silicato), favorecendo a migração do metal para o centro quando móvel.
 - Snapshots Julia-native e métricas; script separado para renderizar o histórico; testes automatizados.
 
-Não estão implementados convecção real, pressão dinâmica, Navier–Stokes/Stokes, reações estequiométricas, tectônica, relevo, água, atmosfera, AMR ou habitabilidade. Nenhuma iteração representa ainda um número de anos. Os arquivos `.jls` são temporários, dependentes de Julia; não desserialize arquivos não confiáveis.
+Não estão implementados convecção real, pressão dinâmica, Navier–Stokes/Stokes, reações estequiométricas, tectônica, relevo, água, atmosfera, AMR ou habitabilidade. Nenhuma iteração representa ainda um número de anos. Os snapshots usam o formato portátil `.pgs` descrito em [Formato dos resultados](#formato-dos-resultados).
 
 ## Primeiros diagnósticos da fase 2
 
@@ -121,9 +131,29 @@ use `configurations/volume.toml` em outra pasta.
 Consulte [os testes e limites físicos](docs/PROGRESSO.md). A seção inicial
 deste README descreve o protótipo 2D, preservado como referência.
 
+## Formato dos resultados
+
+> **Os resultados não fazem parte do repositório.** A pasta `simulations/` é ignorada pelo git
+> e ocupa alguns GB. Todo caminho `simulations/...` citado neste README só existe depois de
+> executar localmente os comandos de reprodução correspondentes.
+
+Snapshots e checkpoints são gravados em `.pgs`, um contêiner binário autodescritivo
+(cabeçalho TOML legível, arrays Float64 brutos em little-endian e soma CRC32c no fim).
+A leitura não executa código, valida o checksum e não depende da versão do Julia.
+Use `snapshot_name(i)` e `snapshot_files(pasta)` para nomear e listar os estados.
+
+Resultados antigos em `.jls` (serialização nativa do Julia) não são mais lidos diretamente.
+Se foram gerados por você nesta máquina, converta-os uma vez; os originais são mantidos:
+
+```sh
+julia --project=. examples/migrate_snapshots.jl simulations/esfera
+```
+
+Nunca converta `.jls` de origem desconhecida: desserializar pode executar código arbitrário.
+
 ## Resultados locais de 15/12/2026
 
-Abra [o painel de cortes](simulations/index.html) ou [a comparação de aquecimento](simulations/calor.html) após executar os experimentos. Os dados locais em simulations não são versionados. Não abra snapshots de origem desconhecida.
+Abra [o painel de cortes](simulations/index.html) ou [a comparação de aquecimento](simulations/calor.html) após executar os experimentos (ou após migrar resultados antigos).
 
 ### Reprodução da comparação térmica
 

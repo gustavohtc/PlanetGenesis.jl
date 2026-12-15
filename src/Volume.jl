@@ -11,13 +11,18 @@ end
 const AXES3 = (CartesianIndex(1, 0, 0), CartesianIndex(0, 1, 0), CartesianIndex(0, 0, 1))
 coord(i, n) = (2i - 1 - n) / n
 
+"Distance of each cell center from the sphere center, in units of the sphere radius."
+function sphere_radius(n)
+    [sqrt(coord(i, n)^2 + coord(j, n)^2 + coord(k, n)^2) for i in 1:n, j in 1:n, k in 1:n]
+end
+
 function initialize_volume(c::Config)
     validate(c)
     max(c.thermal_diffusion, c.boundary_cooling, c.segregation + c.mixing) <= 1 / 6 ||
         throw(ArgumentError("3D coefficients must respect the six-face bound 1/6"))
     n = c.resolution
     rng = MersenneTwister(c.seed)
-    r = [sqrt(coord(i, n)^2 + coord(j, n)^2 + coord(k, n)^2) for i in 1:n, j in 1:n, k in 1:n]
+    r = sphere_radius(n)
     mask = r .<= 1
     T = fill(c.exterior_temperature, size(r))
     M = zero(T)

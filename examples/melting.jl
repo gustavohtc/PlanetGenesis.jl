@@ -95,7 +95,7 @@ function run_melting(dir, backend=CPU(); resolution=nothing, steps=120)
                     ),
                 )
                 flush(io)
-                name = "state_" * lpad(i, 8, '0') * ".jls"
+                name = snapshot_name(i)
                 save_snapshot(joinpath(dir, "snapshots", name), s)
                 save_snapshot(joinpath(dir, "reference", name), r)
             end

@@ -3,7 +3,7 @@ include("interior_context.jl")
 function viewer(dir)
     c = load_config(joinpath(dir, "configuration.toml"))
     model, spin = interior_context(dir)
-    files = sort(filter(x -> endswith(x, ".jls"), readdir(joinpath(dir, "snapshots"); join=true)))
+    files = snapshot_files(joinpath(dir, "snapshots"))
     frames = map(files) do path
         s = load_snapshot(path)
         result = background(s, c, model, spin)

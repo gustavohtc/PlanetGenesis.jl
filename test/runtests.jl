@@ -17,7 +17,7 @@ using Test, PlanetGenesis
     @test final.mean_metal_radius < initial.mean_metal_radius
     @test all(iszero, s.metal[.!s.mask])
     mktempdir() do dir
-        path = save_snapshot(joinpath(dir, "state.jls"), s)
+        path = save_snapshot(joinpath(dir, "state.pgs"), s)
         resumed = load_snapshot(path)
         @test resumed.temperature == s.temperature
         @test resumed.metal == s.metal
@@ -120,3 +120,4 @@ include("rotation.jl")
 include("melting.jl")
 include("optimization.jl")
 include("clock.jl")
+include("storage.jl")

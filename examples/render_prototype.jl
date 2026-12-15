@@ -3,7 +3,7 @@ using PlanetGenesis, GLMakie
 root = dirname(@__DIR__)
 out = length(ARGS) >= 1 ? abspath(ARGS[1]) : joinpath(root, "simulations", "prototype")
 c = load_config(joinpath(out, "configuration.toml"))
-files = sort(filter(p -> endswith(p, ".jls"), readdir(joinpath(out, "snapshots"); join=true)))
+files = snapshot_files(joinpath(out, "snapshots"))
 isempty(files) && error("No snapshots found")
 s = load_snapshot(first(files))
 masked(a, s) = ifelse.(s.mask, a, NaN)

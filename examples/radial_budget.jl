@@ -1,7 +1,7 @@
 using PlanetGenesis
 function radial_budget(dir)
     c = load_config(joinpath(dir, "configuration.toml"))
-    files = sort(filter(x -> endswith(x, ".jls"), readdir(joinpath(dir, "snapshots"); join=true)))
+    files = snapshot_files(joinpath(dir, "snapshots"))
     open(joinpath(dir, "radial.csv"), "w") do io
         println(io, "step,rmin,rmax,temperature,liquid,metal_fraction,share_of_total_metal")
         for file in files

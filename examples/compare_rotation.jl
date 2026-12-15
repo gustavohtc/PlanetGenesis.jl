@@ -42,7 +42,7 @@ function compare(control, rotating)
     model, spin = interior_context(rotating)
     frames = String[]
     for i in 0:(c.snapshot_interval):(c.steps)
-        name = "state_" * lpad(i, 8, '0') * ".jls"
+        name = snapshot_name(i)
         a = section(control, name, c, model, nothing)
         b = section(rotating, name, c, model, spin)
         push!(frames, "[" * a * "," * b * "]")

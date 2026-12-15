@@ -15,7 +15,7 @@ open(joinpath(out, "metrics.csv"), "w") do io
         c;
         callback=state -> begin
             if state.iteration % c.snapshot_interval == 0 || state.iteration == c.steps
-                name = "state_" * lpad(string(state.iteration), 8, '0') * ".jls"
+                name = snapshot_name(state.iteration)
                 save_snapshot(joinpath(out, "snapshots", name), state)
                 println(io, join(values(diagnostics(state)), ','))
             end

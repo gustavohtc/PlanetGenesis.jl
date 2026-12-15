@@ -105,6 +105,10 @@ registries = "General"
 uuid = "fa961155-64e5-5f13-b03f-caf6b980ea82"
 version = "1.0.0"
 
+[[deps.CRC32c]]
+uuid = "8bf52ea8-c179-5cab-976a-9e18b702a9bc"
+version = "1.11.0"
+
 [[deps.CodecBzip2]]
 deps = ["Bzip2_jll", "TranscodingStreams"]
 git-tree-sha1 = "84990fa864b7f2b4901901ca12736e45ee79068c"
@@ -465,7 +469,7 @@ weakdeps = ["REPL"]
     REPLExt = "REPL"
 
 [[deps.PlanetGenesis]]
-deps = ["Random", "Serialization", "TOML"]
+deps = ["CRC32c", "Random", "Serialization", "TOML"]
 path = ".."
 uuid = "f4d13bfa-4e84-44e0-9c48-b1db8af21665"
 version = "0.1.0"

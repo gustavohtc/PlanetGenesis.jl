@@ -56,7 +56,7 @@ end
     s = initialize_volume(c)
     step!(s, c)
     mktempdir() do dir
-        t = load_snapshot(save_snapshot(joinpath(dir, "snapshot.jls"), s))
+        t = load_snapshot(save_snapshot(joinpath(dir, "snapshot.pgs"), s))
         step!(s, c)
         step!(t, c)
         @test t.temperature == s.temperature

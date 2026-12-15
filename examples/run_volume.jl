@@ -21,7 +21,7 @@ function run_volume(config_path, out)
             println(io, join((i, d.mean_temperature, d.mean_metal_radius, dm, dh), ','))
             flush(io)
             if i % c.snapshot_interval == 0 || i == c.steps
-                save_snapshot(joinpath(out, "snapshots", "state_" * lpad(i, 8, '0') * ".jls"), s)
+                save_snapshot(joinpath(out, "snapshots", snapshot_name(i)), s)
             end
         end
     end

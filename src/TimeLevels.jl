@@ -152,24 +152,3 @@ function advance_to!(
     end
     clock
 end
-
-function save_timed_checkpoint(
-    path, clock, s, r, c, model, spin, laws; initial_power=0.0, half_life=1200.0
-)
-    clock.iteration == s.iteration == r.iteration ||
-        throw(ArgumentError("unsynchronized checkpoint"))
-    mkpath(dirname(path))
-    open(path * ".tmp", "w") do io
-        serialize(
-            io, (; schema=:timed_v1, clock, s, r, c, model, spin, laws, initial_power, half_life)
-        )
-    end
-    mv(path * ".tmp", path; force=true)
-end
-
-function load_timed_checkpoint(path)
-    a = open(deserialize, path)
-    a.schema === :timed_v1 && a.clock.iteration == a.s.iteration == a.r.iteration ||
-        error("invalid clock checkpoint")
-    a
-end

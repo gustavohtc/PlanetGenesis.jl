@@ -32,7 +32,7 @@
     mktempdir() do dir
         cp = load_timed_checkpoint(
             save_timed_checkpoint(
-                joinpath(dir, "clock.jls"), time, s, r, c, model, spin, laws; kw...
+                joinpath(dir, "clock.pgs"), time, s, r, c, model, spin, laws; kw...
             ),
         )
         advance_to!(time, 2.5, s, r, c, model, spin, laws; kw...)

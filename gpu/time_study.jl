@@ -64,7 +64,7 @@ function experiment(dir, n, target)
                 end
             end
             if isnothing(level)
-                save_timed_checkpoint(joinpath(dir, "adaptive.jls"), a.clock, a.args...; a.kw...)
+                save_timed_checkpoint(joinpath(dir, "adaptive.pgs"), a.clock, a.args...; a.kw...)
             end
         end
     end

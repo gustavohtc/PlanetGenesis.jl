@@ -9,7 +9,7 @@ function radio_dt(dir)
     c = Config(; (Symbol(k) => v for (k, v) in cfg)...)
     s = initialize_volume(c)
     r = conduction_reference(c)
-    target = load_snapshot(joinpath(dir, "snapshots", "state_00000120.jls"))
+    target = load_snapshot(joinpath(dir, "snapshots", snapshot_name(120)))
     h = thermal_content(s, c)
     net = 0.0
     for i in 1:(2target.iteration)

@@ -68,7 +68,7 @@ end
         s = initialize_volume(c)
         a = TraceField(s; metal_ratio=10, solid_ratio=0.3)
         step_traced!(s, c, a)
-        r = load_checkpoint(save_checkpoint(joinpath(dir, "state.jls"), s, c, a))
+        r = load_checkpoint(save_checkpoint(joinpath(dir, "state.pgs"), s, c, a))
         step_traced!(s, c, a)
         step_traced!(r.state, r.config, r.traces...)
         @test r.state.temperature == s.temperature
@@ -89,8 +89,8 @@ end
         step_referenced!(s, r, c, a)
     end
     mktempdir() do dir
-        t = load_checkpoint(save_checkpoint(joinpath(dir, "planet.jls"), s, c, a))
-        b = load_snapshot(save_snapshot(joinpath(dir, "ref.jls"), r))
+        t = load_checkpoint(save_checkpoint(joinpath(dir, "planet.pgs"), s, c, a))
+        b = load_snapshot(save_snapshot(joinpath(dir, "ref.pgs"), r))
         step_referenced!(s, r, c, a)
         step_referenced!(t.state, b, t.config, t.traces...)
         @test s.temperature == t.state.temperature
