@@ -99,3 +99,83 @@ end
     @test f.state.metal != initialize_volume(c).metal
     @test_throws ArgumentError device_run(KernelAbstractions.CPU(), s, c; advection=:weno)
 end
+
+@testset "Multigrid projection and implicit conduction" begin
+    cpu = KernelAbstractions.CPU()
+    c = Config(;
+        resolution=16,
+        thermal_diffusion=0.1,
+        boundary_cooling=0.1,
+        segregation=0.08,
+        latent_heat=0.3,
+        buoyancy=2,
+        mobility_floor=0.1,
+        compositional_buoyancy=4.0,
+    )
+    # Multigrid matches Jacobi CG on odd/even grids with a solid barrier.
+    for n in (15, 16)
+        cc = Config(; (k => getfield(c, k) for k in fieldnames(Config))..., resolution=n)
+        s = initialize_volume(cc)
+        s.temperature[:, :, n ÷ 2] .= 0.1
+        a = device_run(cpu, deepcopy(s), cc; eltype=Float64, solver=:jacobi)
+        b = device_run(cpu, deepcopy(s), cc; eltype=Float64, solver=:multigrid)
+        x = y = nothing
+        for _ in 1:5
+            x = device_step!(a)
+            y = device_step!(b)
+        end
+        @test y.pressure_iterations < x.pressure_iterations / 3
+        fa, fb = device_fetch(a), device_fetch(b)
+        @test maximum(abs, fa.state.temperature - fb.state.temperature) < 1e-9
+        @test maximum(abs, fa.state.metal - fb.state.metal) < 1e-9
+    end
+    # Insulated sphere: implicit conduction with latent heat conserves enthalpy
+    # exactly, even with coefficients far above the explicit limit.
+    insulated = Config(;
+        resolution=16,
+        thermal_diffusion=2.0,
+        boundary_cooling=0.0,
+        segregation=0.0,
+        mixing=0.0,
+        latent_heat=0.3,
+        initial_noise=0.02,
+    )
+    s = initialize_volume(c)
+    s.temperature[s.mask] .= 0.2 .+ 0.8 .* s.radius[s.mask]
+    h0 = PlanetGenesis.thermal_content(s, insulated)
+    run = device_run(cpu, deepcopy(s), insulated; eltype=Float64, conduction=:implicit)
+    for _ in 1:10
+        device_step!(run)
+    end
+    f = device_fetch(run).state
+    @test PlanetGenesis.thermal_content(f, insulated) ≈ h0 rtol = 1e-12
+    @test 0.2 - 1e-12 <= minimum(f.temperature[f.mask]) && maximum(f.temperature[f.mask]) <= 1
+    @test_throws ArgumentError device_run(cpu, s, insulated; eltype=Float64)
+    # Large steps: cooling stays monotone and bounded; subcycled segregation
+    # conserves metal and keeps fractions in [0, 1].
+    big = Config(;
+        resolution=16,
+        thermal_diffusion=2.0,
+        boundary_cooling=2.0,
+        segregation=0.5,
+        mixing=0.05,
+        latent_heat=0.3,
+    )
+    s = initialize_volume(c)
+    run = device_run(cpu, deepcopy(s), big; eltype=Float64, conduction=:implicit)
+    previous = PlanetGenesis.thermal_content(s, big)
+    monotone = true
+    for _ in 1:10
+        device_step!(run)
+        h = PlanetGenesis.thermal_content(device_fetch(run).state, big)
+        monotone &= h <= previous + 1e-12
+        previous = h
+    end
+    f = device_fetch(run).state
+    @test monotone
+    @test minimum(f.temperature[f.mask]) >= big.exterior_temperature - 1e-12
+    @test maximum(f.temperature) <= 1.03
+    @test run.segregation_substeps == 3
+    @test sum(f.metal) ≈ sum(s.metal) rtol = 1e-12
+    @test 0 <= minimum(f.metal[f.mask]) && maximum(f.metal) <= 1
+end

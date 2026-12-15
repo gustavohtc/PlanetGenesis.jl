@@ -88,6 +88,40 @@ end
     @inbounds W[I] = w
 end
 
+# Implicit conduction: constant face conductances and exposed-face counts.
+@kernel function conduction_setup!(W1, W2, W3, exposed, mask, p, n)
+    I = @index(Global, Cartesian)
+    F = eltype(exposed)
+    count = zero(F)
+    @inbounds for d in 1:3, s in (-1, 1)
+        active(mask, I, n) && !active(mask, shift(I, d, s), n) && (count += one(F))
+    end
+    @inbounds begin
+        exposed[I] = count
+        W1[I] = active(mask, I, n) && active(mask, shift(I, 1, 1), n) ? p.diffusion : zero(F)
+        W2[I] = active(mask, I, n) && active(mask, shift(I, 2, 1), n) ? p.diffusion : zero(F)
+        W3[I] = active(mask, I, n) && active(mask, shift(I, 3, 1), n) ? p.diffusion : zero(F)
+    end
+end
+
+# Newton linearization of H(T) + K T = H_old around T: diagonal and RHS.
+# Inactive cells get the identity, so they keep the exterior temperature.
+@kernel function newton_system!(diagonal, rhs, T, Hold, exposed, mask, p)
+    I = @index(Global, Cartesian)
+    F = eltype(T)
+    @inbounds if mask[I] != 0x00
+        t = T[I]
+        inside_interval = p.latent > zero(F) && p.solidus < t < p.liquidus
+        c = inside_interval ? one(F) + p.latent / (p.liquidus - p.solidus) : one(F)
+        k = p.cooling * exposed[I]
+        diagonal[I] = c + k
+        rhs[I] = Hold[I] - enthalpy(t, p) + c * t + k * p.exterior
+    else
+        diagonal[I] = one(F)
+        rhs[I] = T[I]
+    end
+end
+
 # Face buoyancy and weights for the face I -> I+e_d (stored at I).
 @kernel function assemble!(U1, U2, U3, W1, W2, W3, T, Tref, E, mask, p, n, use_ref)
     I = @index(Global, Cartesian)
@@ -304,6 +338,8 @@ end
     end
 end
 
+include("device/multigrid.jl")
+
 # ---------------------------------------------------------------- state
 
 struct DeviceTracer{A,F}
@@ -313,7 +349,7 @@ struct DeviceTracer{A,F}
     solid_ratio::F
 end
 
-mutable struct DeviceRun{B,F,A,M,V,P}
+mutable struct DeviceRun{B,F,A,M,V,P,G}
     backend::B
     n::Int
     config::Config
@@ -343,6 +379,13 @@ mutable struct DeviceRun{B,F,A,M,V,P}
     chains::Vector{Tuple{Int,Int,Float64,Float64}}
     iteration::Int
     host_tracers::Vector{TraceField}
+    multigrid::G
+    solver::Symbol
+    implicit::Bool
+    thermal_multigrid::G
+    exposed::A
+    segregation_substeps::Int
+    thermal_iterations::Int
 end
 
 device_params(c::Config, ::Type{F}) where {F} = (;
@@ -390,14 +433,35 @@ function PG.device_run(
     reference::Bool=false,
     advection::Symbol=:upwind,
     decay_dt::Real=1.0,
+    solver::Symbol=:multigrid,
+    conduction::Symbol=:explicit,
 ) where {F<:AbstractFloat}
-    PG.validate(c)
+    conduction in (:explicit, :implicit) ||
+        throw(ArgumentError("conduction must be :explicit or :implicit"))
+    implicit = conduction === :implicit
+    # Diffusive and segregation coefficients are checked here: implicit
+    # conduction and subcycled segregation accept larger steps.
+    fields = (k => getfield(c, k) for k in fieldnames(Config))
+    PG.validate(
+        Config(;
+            fields..., thermal_diffusion=0.1, boundary_cooling=0.1, segregation=0.0, mixing=0.0
+        ),
+    )
+    coefficients = (c.thermal_diffusion, c.boundary_cooling, c.segregation, c.mixing)
+    all(x -> isfinite(x) && x >= 0, coefficients) || throw(ArgumentError("invalid coefficients"))
+    implicit ||
+        max(c.thermal_diffusion, c.boundary_cooling) <= 1 / 6 ||
+        throw(
+            ArgumentError(
+                "explicit conduction requires coefficients <= 1/6; use conduction=:implicit"
+            ),
+        )
+    solver in (:multigrid, :jacobi) || throw(ArgumentError("solver must be :multigrid or :jacobi"))
     advection in (:upwind, :limited) ||
         throw(ArgumentError("advection must be :upwind or :limited"))
     n = size(s.mask, 1)
     size(s.mask) == ntuple(_ -> c.resolution, 3) || throw(DimensionMismatch("config"))
-    c.mixing + c.segregation * (1 - 2 / n) <= 1 / 6 ||
-        throw(ArgumentError("segregation violates the six-face bound"))
+    segregation_substeps = max(1, ceil(Int, (c.mixing + c.segregation * (1 - 2 / n)) * 6 - 1e-12))
     dev(a) = (b = KA.allocate(backend, F, size(a)); copyto!(b, F.(a)); b)
     zeros_dev() = KA.zeros(backend, F, n, n, n)
     mask = KA.allocate(backend, UInt8, size(s.mask))
@@ -417,13 +481,12 @@ function PG.device_run(
         (index(ch.parent), index(ch.daughter), ch.half_life, ch.heat) for ch in chains
     ]
     Tref = if reference
-        r = PG.conduction_reference(c)
-        r.iteration = s.iteration
-        dev(r.temperature)
+        dev(ifelse.(s.mask, c.initial_temperature, c.exterior_temperature))
     else
         nothing
     end
-    DeviceRun(
+    W = ntuple(_ -> zeros_dev(), 3)
+    run = DeviceRun(
         backend,
         n,
         c,
@@ -438,7 +501,7 @@ function PG.device_run(
         zeros_dev(),
         zeros_dev(),
         ntuple(_ -> zeros_dev(), 3),
-        ntuple(_ -> zeros_dev(), 3),
+        W,
         ntuple(_ -> zeros_dev(), 3),
         zeros_dev(),
         zeros_dev(),
@@ -453,7 +516,19 @@ function PG.device_run(
         links,
         s.iteration,
         host,
+        Multigrid(backend, F, n, W, zeros_dev()),
+        solver,
+        implicit,
+        Multigrid(backend, F, n, ntuple(_ -> zeros_dev(), 3), zeros_dev()),
+        zeros_dev(),
+        segregation_substeps,
+        0,
     )
+    if implicit
+        mg = run.thermal_multigrid
+        launch(run, conduction_setup!, mg.levels[1].W..., run.exposed, mask, run.params, n)
+    end
+    run
 end
 
 # ---------------------------------------------------------------- operators
@@ -469,7 +544,34 @@ function thermal!(run, T)
     else
         copyto!(H, T)
     end
-    launch(run, conduct!, Hn, H, T, mask, p, n)
+    if run.implicit
+        # Backward Euler. Newton on the piecewise-linear H(T), then a
+        # conservative update from the solved temperatures, so the energy
+        # balance is exact even if Newton stops early.
+        mg = run.thermal_multigrid
+        a = mg.levels[1]
+        X = run.excess # scratch: excess is rebuilt before each projection
+        copyto!(X, T)
+        F = eltype(T)
+        for _ in 1:(p.latent > 0 ? 4 : 1)
+            launch(run, newton_system!, a.shift, Hn, X, H, run.exposed, mask, p)
+            update!(run.backend, mg)
+            run.thermal_iterations += mg_pcg!(
+                run.backend,
+                mg,
+                X,
+                Hn,
+                run.r,
+                run.z,
+                run.d,
+                run.Ad;
+                rtol=F == Float32 ? 1e-6 : 1e-12,
+            )
+        end
+        launch(run, conduct!, Hn, H, X, mask, p, n)
+    else
+        launch(run, conduct!, Hn, H, T, mask, p, n)
+    end
     if p.latent > 0
         launch(run, from_enthalpy!, T, Hn, mask, p)
     else
@@ -482,6 +584,28 @@ dot(a, b) = mapreduce(*, +, a, b)
 # Jacobi-preconditioned CG on the weighted graph Laplacian, warm-started from
 # the previous pressure. Each connected component has a consistent RHS.
 function project!(run)
+    run.solver === :jacobi && return project_jacobi!(run)
+    n = run.n
+    F = eltype(run.T)
+    launch(run, divergence!, run.tmp, run.U..., n)
+    update!(run.backend, run.multigrid)
+    iterations = mg_pcg!(
+        run.backend,
+        run.multigrid,
+        run.pressure,
+        run.tmp,
+        run.r,
+        run.z,
+        run.d,
+        run.Ad;
+        rtol=F == Float32 ? 1e-5 : 1e-11,
+    )
+    launch(run, correct!, run.U..., run.W..., run.pressure, n)
+    iterations
+end
+
+# Reference solver: Jacobi-preconditioned CG.
+function project_jacobi!(run)
     n = run.n
     F = eltype(run.T)
     U, W = run.U, run.W
@@ -577,7 +701,16 @@ function convect!(run)
 end
 
 function segregate!(run)
-    p, n, mask = run.params, run.n, run.mask
+    k = run.segregation_substeps
+    base = run.params
+    p = merge(base, (; mixing=base.mixing / k, segregation=base.segregation / k))
+    for _ in 1:k
+        segregate_once!(run, p)
+    end
+end
+
+function segregate_once!(run, p)
+    n, mask = run.n, run.mask
     Q = run.Q
     launch(run, segregation_faces!, Q..., run.metal, run.T, mask, p, n)
     for t in run.tracers
@@ -604,6 +737,7 @@ end
 
 function PG.device_step!(run::DeviceRun)
     F = eltype(run.T)
+    run.thermal_iterations = 0
     thermal!(run, run.T)
     isnothing(run.Tref) || thermal!(run, run.Tref)
     flow = if PG.flows(run.config) || !isnothing(run.Tref)
@@ -628,28 +762,28 @@ function PG.device_step!(run::DeviceRun)
     end
     run.iteration += 1
     KA.synchronize(run.backend)
-    (; substeps=flow.substeps, pressure_iterations=flow.iterations)
+    (;
+        substeps=flow.substeps,
+        pressure_iterations=flow.iterations,
+        thermal_iterations=run.thermal_iterations,
+    )
 end
 
 function PG.device_fetch(run::DeviceRun)
     KA.synchronize(run.backend)
     c = run.config
-    s = PG.initialize_volume(c)
-    copyto!(s.temperature, Float64.(Array(run.T)))
-    copyto!(s.metal, Float64.(Array(run.metal)))
-    s.iteration = run.iteration
+    host(a) = Float64.(Array(a))
+    s = PG.rebuild_state("sphere", run.n, host(run.T), host(run.metal), run.iteration)
     tracers = map(zip(run.host_tracers, run.tracers)) do (h, t)
         out = TraceField(s; metal_ratio=h.metal_ratio, solid_ratio=h.solid_ratio)
-        copyto!(out.mass, Float64.(Array(t.mass)))
+        copyto!(out.mass, host(t.mass))
         out
     end
     reference = if isnothing(run.Tref)
         nothing
     else
-        r = PG.conduction_reference(c)
-        copyto!(r.temperature, Float64.(Array(run.Tref)))
-        r.iteration = run.iteration
-        r
+        metal = ifelse.(s.mask, c.metal_fraction, 0.0)
+        PG.rebuild_state("sphere", run.n, host(run.Tref), metal, run.iteration)
     end
     (; state=s, tracers, reference)
 end
