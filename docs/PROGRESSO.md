@@ -346,3 +346,46 @@ em equilíbrio discreto. Uma instabilidade de Rayleigh–Taylor só cresce a par
 perturbações laterais, que o ruído inicial fornece. Em grupos pequenos (8 a 48
 células perto do centro), parte do ruído é absorvida pela média. A temperatura
 continua usando a esfera de referência condutiva, e não essa subtração.
+
+## Calibração do empuxo composicional (GPU, 64³ e 128³)
+
+`gpu/calibration.jl` repete o experimento de decaimento (sem fonte × emissor
+siderófilo) para coeficientes 0, 8, 23 e 46, advecção upwind e limitada (van Leer),
+em 64³ (240 passos) e 128³ (960 passos com dt = ¼, mesmo intervalo de modelo).
+Tudo roda na GPU em Float32. O artefato é r_metal(siderófilo) − r_metal(sem fonte).
+
+| Malha | Advecção | cb = 0 | cb = 8 | cb = 23 | cb = 46 |
+|---|---|---:|---:|---:|---:|
+| 64³ | upwind | +0,0393 | −0,0009 | −0,0011 | +0,0006 |
+| 64³ | limitada | +0,0495 | −0,0008 | −0,0007 | +0,0010 |
+| 128³ | upwind | +0,0215 | −0,0005 | −0,0006 | −0,0006 |
+| 128³ | limitada | +0,0310 | −0,0005 | −0,0006 | −0,0006 |
+
+Raio médio do metal sem fonte, passo final:
+
+| Malha | Advecção | cb = 0 | cb = 8 | cb = 23 | cb = 46 |
+|---|---|---:|---:|---:|---:|
+| 64³ | upwind | 0,5902 | 0,5789 | 0,5801 | 0,5922 |
+| 64³ | limitada | 0,5889 | 0,5784 | 0,5804 | 0,5915 |
+| 128³ | upwind | 0,5773 | 0,5756 | 0,5757 | 0,5757 |
+| 128³ | limitada | 0,5781 | 0,5754 | 0,5754 | 0,5754 |
+
+Conclusões:
+- Qualquer coeficiente ≥ 8 elimina o artefato nas duas malhas e nos dois esquemas.
+- Em 128³ o resultado fica **insensível ao coeficiente entre 8 e 46** (variação de
+  0,0001 no raio) e ao esquema de advecção (≤ 0,0003). Em 64³, o coeficiente 46
+  ainda desloca o raio em +0,013: esse valor exige 128³. O valor físico estimado
+  (~46) pode ser usado em 128³. Em 64³, use 8–23.
+- Sem empuxo composicional, o artefato diminui com a malha (0,039 → 0,021), mas
+  persiste e piora com o esquema menos difusivo. É um defeito físico do modelo
+  só térmico, não um efeito numérico.
+- O calor central do siderófilo é robusto: T(r ≤ 0,3) = 1,18 em todos os casos
+  com cb ≥ 8.
+
+**Precisão em Float32.** A massa de metal se conserva em 10⁻⁸. Com o CG/Jacobi
+original, o traçador neutro desviou até 3% em 128³, porque a tolerância
+pré-condicionada deixava divergência residual. Com o multigrid (tolerância no
+resíduo verdadeiro, 4 iterações), o desvio após 60 passos caiu para 6 × 10⁻⁵.
+A varredura de 128³ acima ainda usou o solver antigo. Seus raios concordam com o
+novo caminho implícito a 4 × 10⁻⁴: com cb = 8, 0,57556/0,57502 (explícito, dt = ¼)
+contra 0,57516/0,57460 (implícito, dt = ½) e 0,57512/0,57457 (implícito, dt = 1).

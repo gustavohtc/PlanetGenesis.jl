@@ -386,6 +386,8 @@ mutable struct DeviceRun{B,F,A,M,V,P,G}
     exposed::A
     segregation_substeps::Int
     thermal_iterations::Int
+    newton::Int
+    thermal_solver::Symbol
 end
 
 device_params(c::Config, ::Type{F}) where {F} = (;
@@ -435,6 +437,8 @@ function PG.device_run(
     decay_dt::Real=1.0,
     solver::Symbol=:multigrid,
     conduction::Symbol=:explicit,
+    newton::Integer=2,
+    thermal_solver::Symbol=:multigrid,
 ) where {F<:AbstractFloat}
     conduction in (:explicit, :implicit) ||
         throw(ArgumentError("conduction must be :explicit or :implicit"))
@@ -523,6 +527,8 @@ function PG.device_run(
         zeros_dev(),
         segregation_substeps,
         0,
+        Int(newton),
+        thermal_solver,
     )
     if implicit
         mg = run.thermal_multigrid
@@ -553,9 +559,13 @@ function thermal!(run, T)
         X = run.excess # scratch: excess is rebuilt before each projection
         copyto!(X, T)
         F = eltype(T)
-        for _ in 1:(p.latent > 0 ? 4 : 1)
+        for _ in 1:(p.latent > 0 ? run.newton : 1)
             launch(run, newton_system!, a.shift, Hn, X, H, run.exposed, mask, p)
-            update!(run.backend, mg)
+            if run.thermal_solver === :jacobi
+                update_fine!(run.backend, mg)
+            else
+                update!(run.backend, mg)
+            end
             run.thermal_iterations += mg_pcg!(
                 run.backend,
                 mg,
@@ -566,6 +576,7 @@ function thermal!(run, T)
                 run.d,
                 run.Ad;
                 rtol=F == Float32 ? 1e-6 : 1e-12,
+                preconditioner=run.thermal_solver,
             )
         end
         launch(run, conduct!, Hn, H, X, mask, p, n)

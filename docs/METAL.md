@@ -95,3 +95,56 @@ Essa conversão isolada não fornece uma idade para a simulação acoplada.
 Os tempos de advecção, segregação, rotação, resfriamento de borda e
 decaimento precisam compartilhar uma escala física. Não usar a duração
 computacional ou a meia-vida sintética de 1.200 passos como idade geológica.
+
+## Modelo direto inteiramente na GPU
+
+`device_run(MetalBackend(), s, c, cadeias...)` copia o estado para a GPU e mantém
+tudo lá: condução, projeção de Darcy (empuxo térmico e composicional), advecção,
+segregação, traçadores e decaimento. Só escalares voltam à CPU a cada passo:
+produtos escalares do gradiente conjugado e o número de Courant da advecção.
+`device_fetch(run)` traz o estado de volta como `VolumeState` em Float64.
+
+```julia
+using PlanetGenesis, Metal
+import KernelAbstractions
+run = device_run(MetalBackend(), s, c, cadeia; conduction=:implicit)
+for _ in 1:240
+    device_step!(run)
+end
+f = device_fetch(run)   # f.state, f.tracers, f.reference
+```
+
+A GPU da Apple não tem Float64, então o motor roda em **Float32**. O mesmo
+código, em Float64 no backend de CPU do KernelAbstractions, reproduz a
+implementação de referência com diferença de até ~10⁻¹⁰ (gpu/test.jl). Em Float32,
+a diferença após 40 passos em 32³ foi de 5–7 × 10⁻⁵, e a massa de metal se
+conserva em ~10⁻⁹ relativo.
+
+**Pressão.** Gradiente conjugado pré-condicionado por multigrid de agregação
+(blocos 2×2×2). O operador grosso é o Laplaciano de grafo com os pesos das faces
+somados (Galerkin exato), o que trata regiões sólidas e ilhas desconectadas.
+O V-ciclo é simétrico (Gauss–Seidel vermelho-preto) e a correção grossa usa
+sobrecorreção de 1,9. Em 128³ são 4 iterações por passo, contra 100 do CG com Jacobi.
+
+**Condução implícita** (`conduction=:implicit`). Euler implícito em entalpia com
+2 iterações de Newton para o calor latente, cada uma resolvida pelo mesmo
+multigrid. A atualização final é conservativa: as faces usam a temperatura
+resolvida, então o balanço de energia é exato mesmo sem convergência total de
+Newton. Isso remove o limite de estabilidade da difusão (passo ∝ Δx²). Contra
+uma referência com passo 16× menor em 24³, o erro L2 da temperatura foi 0,48%
+(explícito) e 0,54% (implícito) com o mesmo passo, e 2,1% com o implícito e passo
+4× maior. A segregação é subdividida automaticamente quando excede o limite de 1/6.
+
+| 240 unidades de tempo, coeficiente composicional 8 | ms/passo | Tempo total |
+|---|---:|---:|
+| 64³ CPU Float64 (antes) | 330 | 80 s |
+| 64³ GPU, multigrid, implícito, dt = 1 | 13 | 3,1 s |
+| 128³ GPU, Jacobi, explícito, dt = ¼ | 109 | 105 s |
+| 128³ GPU, multigrid, implícito, dt = 1 | 49 | 12 s |
+| 128³ GPU, multigrid, implícito, dt = ½ | 39 | 19 s |
+| 256³ GPU, multigrid, implícito, dt = 1 | 452 | 109 s |
+
+Medido nesta máquina (M5 Pro). Em 128³ o tempo restante divide-se entre os
+solves de pressão e de condução e é limitado pela banda de memória. Lançar
+kernels custa ~3 µs. Novos ganhos exigem fundir kernels ou reduzir as passagens
+pela malha.
