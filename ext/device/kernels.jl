@@ -42,14 +42,19 @@ device_laws(l::PG.MeltModel, ::Type{F}) where {F} = (;
     mk=F(l.metal.slope),
     md=F(l.metal.depression),
     mx=F(l.metal.solute),
+    mq=F(l.metal.knee),
+    mu=F(l.metal.upper),
     ss=F(l.silicate.solidus),
     sl=F(l.silicate.liquidus),
     sk=F(l.silicate.slope),
     sd=F(l.silicate.depression),
     sx=F(l.silicate.solute),
+    sq=F(l.silicate.knee),
+    su=F(l.silicate.upper),
 )
-@inline metal_onset(p, l) = l.ms + l.mk * p - l.md * l.mx
-@inline silicate_onset(p, l) = l.ss + l.sk * p - l.sd * l.sx
+@inline metal_onset(p, l) = l.ms + l.mk * p + (l.mu - l.mk) * max(p - l.mq, zero(p)) - l.md * l.mx
+@inline silicate_onset(p, l) =
+    l.ss + l.sk * p + (l.su - l.sk) * max(p - l.sq, zero(p)) - l.sd * l.sx
 @inline metal_fraction(t, p, l) = clamp((t - metal_onset(p, l)) / (l.ml - l.ms), zero(t), one(t))
 @inline silicate_fraction(t, p, l) =
     clamp((t - silicate_onset(p, l)) / (l.sl - l.ss), zero(t), one(t))
@@ -452,7 +457,9 @@ end
 
 # Per radius group: sum of the uncompressed density and of its axial moment
 # (PG.solve_interior), with metal as additive specific volume.
-@kernel function group_density!(sums, moments, T, M, perm, starts, alpha, T0, D, n, rotating)
+@kernel function group_density!(
+    sums, moments, T, M, perm, starts, alpha, T0, D, n, rotating, volume
+)
     g = @index(Global, Linear)
     F = eltype(T)
     @inbounds begin
@@ -461,7 +468,8 @@ end
         for k in starts[g]:(starts[g + 1] - 1)
             c = perm[k]
             m = M[c]
-            d = exp(-alpha * (T[c] - T0)) / (one(F) - m + m / D)
+            mix = volume ? one(F) - m + m * D : one(F) / (one(F) - m + m / D)
+            d = exp(-alpha * (T[c] - T0)) * mix
             acc += d
             if rotating
                 i = (c - 1) % n + 1

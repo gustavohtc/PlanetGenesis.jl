@@ -389,3 +389,46 @@ resíduo verdadeiro, 4 iterações), o desvio após 60 passos caiu para 6 × 10�
 A varredura de 128³ acima ainda usou o solver antigo. Seus raios concordam com o
 novo caminho implícito a 4 × 10⁻⁴: com cb = 8, 0,57556/0,57502 (explícito, dt = ¼)
 contra 0,57516/0,57460 (implícito, dt = ½) e 0,57512/0,57457 (implícito, dt = 1).
+
+## Etapa A — modo físico calibrado (tempo em anos)
+
+`PhysicalPlanet` (src/Physical.jl) reúne propriedades SI de um planeta tipo
+Terra e as converte para o modelo: temperatura em unidades de 1000 K, pressão
+em ρ̄ g R (≈ 345 GPa), tempo em anos. `device_run(...; physical=p)` ativa na GPU:
+
+- condução implícita com condutividade por material (silicato 4, metal 40 W/m/K);
+- convecção parametrizada pela teoria do comprimento de mistura (limites viscoso e
+  inercial) sobre a temperatura potencial θ = T − Γ(P), calculada do perfil
+  radial médio por camada; o comprimento de mistura é a distância à borda da
+  camada (superfície ou limite núcleo–manto), que vira camada-limite condutiva;
+- viscosidade do silicato por temperatura homóloga, η = η_s exp(A (T_sol(P)/T − 1)),
+  com transição reológica em 40% de fundido;
+- curvas de fusão com quebra de inclinação (`MeltCurve(...; knee, upper)`);
+- metal afundando à velocidade de Stokes (gotas no magma, diápiros de 50 km no
+  sólido), limitada a meia célula por passo, liberando a energia potencial como calor;
+- perda de calor pela superfície limitada por radiação cinza com emissividade
+  efetiva 3×10⁻⁴ (substituta da atmosfera até a etapa C);
+- calor radiogênico de U-238, U-235, Th-232 e K-40 com abundâncias da Terra silicatada;
+- passo adaptativo (20 K e 5% de metal por passo).
+
+Testes: conservação de energia (fechado, com fonte e com perda) e de metal, em
+Float64 no backend CPU; formação do núcleo também em Float32 no Metal.
+
+Resultado em 64³ (`gpu/earth.jl`, 3746 passos, 80 s no M5 Pro):
+
+| | modelo | Terra |
+|:--|--:|--:|
+| aquecimento pela formação do núcleo | ~2500 K | 1500–2300 K |
+| solidificação do oceano de magma | ~1 milhão de anos | 1–100 milhões de anos |
+| pressão central / no limite núcleo–manto | 360 / 133 GPa | 364 / 136 GPa |
+| fluxo de calor atual | 38 TW | 47 TW |
+| manto a 61 GPa | 1930 K | ~2100 K |
+| topo do núcleo | ~4000 K | ~4000 K |
+| núcleo externo | líquido | líquido |
+| raio do núcleo interno | 0,47 R | 0,19 R |
+
+O núcleo interno sai grande demais: a capacidade térmica volumétrica é
+uniforme (o ferro tem ~1,6× a do manto) e o metal usa o mesmo calor latente do
+silicato, então o núcleo esfria rápido demais nos últimos 2 bilhões de anos.
+Em 32³ (camadas-limite de 400 km), o núcleo interno fica em 0,21 R: as
+camadas-limite são de uma célula, então o resultado depende da resolução.

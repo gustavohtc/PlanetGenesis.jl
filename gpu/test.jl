@@ -228,3 +228,78 @@ end
     @test_throws ArgumentError device_run(cpu, s, c; rotation=spin)
     @test_throws ArgumentError device_run(cpu, s, c; interior=model, melting=laws)
 end
+
+# Calibrated mode: energy and metal budgets on the KernelAbstractions CPU
+# backend in Float64. The energy is the two-material phase energy.
+@testset "Physical mode budgets" begin
+    cpu = KernelAbstractions.CPU()
+    function energy(p, c, s)
+        fields = interior_fields(s, c, physical_interior(p))
+        sum(phase_energy(s, c, phase_fields(s, c, fields.pressure, physical_melting(p)))[s.mask])
+    end
+    # Closed planet: no surface loss, no heat sources, no segregation.
+    closed = PhysicalPlanet(;
+        emissivity=0.0, isotopes=Isotope[], droplet_radius=0.0, diapir_radius=0.0
+    )
+    c = physical_config(closed, 16)
+    s = physical_state(closed, c)
+    run = device_run(cpu, s, c; eltype=Float64, physical=closed)
+    e0 = energy(closed, c, device_fetch(run).state)
+    for _ in 1:15
+        device_step!(run)
+    end
+    f = device_fetch(run).state
+    @test energy(closed, c, f) ≈ e0 rtol = 1e-9
+    @test f.metal == s.metal
+    @test run.time > 15 # the adaptive step grew
+    # Radiogenic heat only: the energy gain is the integral of the sources.
+    hot = PhysicalPlanet(; emissivity=0.0, droplet_radius=0.0, diapir_radius=0.0)
+    run = device_run(cpu, s, c; eltype=Float64, physical=hot)
+    e0 = energy(hot, c, device_fetch(run).state)
+    for _ in 1:10
+        device_step!(run)
+    end
+    silicate = sum(1 .- s.metal[s.mask])
+    gain = sum(
+        a * (-expm1(-log(2) * run.time / b)) / (log(2) / b) for (a, b) in physical_isotopes(hot)
+    )
+    # Totals are ~1e4: compare the gain to rounding of the totals.
+    @test abs(energy(hot, c, device_fetch(run).state) - e0 - gain * silicate) < 1e-12 * abs(e0)
+    # Surface loss: the reported heat flow integrates to the energy lost.
+    cooling = PhysicalPlanet(; isotopes=Isotope[], droplet_radius=0.0, diapir_radius=0.0)
+    run = device_run(cpu, s, c; eltype=Float64, physical=cooling)
+    e0 = energy(cooling, c, device_fetch(run).state)
+    lost = 0.0
+    for _ in 1:10
+        r = device_step!(run)
+        lost += r.heat_flow * r.dt * SECONDS_PER_YEAR
+    end
+    q =
+        cooling.mean_density *
+        cooling.heat_capacity *
+        cooling.temperature_scale *
+        (2cooling.radius / 16)^3
+    @test (e0 - energy(cooling, c, device_fetch(run).state)) * q ≈ lost rtol = 1e-8
+    @test lost > 0
+    # Core formation: metal is conserved, moves inward and releases heat.
+    p = PhysicalPlanet(; emissivity=0.0, isotopes=Isotope[])
+    run = device_run(cpu, s, c; eltype=Float64, physical=p)
+    e0 = energy(p, c, device_fetch(run).state)
+    for _ in 1:20
+        device_step!(run)
+    end
+    f = device_fetch(run).state
+    @test sum(f.metal) ≈ sum(s.metal) rtol = 1e-12
+    @test 0 <= minimum(f.metal[f.mask]) && maximum(f.metal) <= 1 + 1e-12
+    @test diagnostics(f).mean_metal_radius < diagnostics(s).mean_metal_radius - 0.1
+    @test energy(p, c, f) > e0
+    # Float32 on Metal follows the same core formation.
+    run = device_run(MetalBackend(), s, c; physical=p)
+    for _ in 1:20
+        device_step!(run)
+    end
+    g = device_fetch(run).state
+    @test abs(sum(g.metal) / sum(s.metal) - 1) < 1e-5
+    @test abs(diagnostics(g).mean_metal_radius - diagnostics(f).mean_metal_radius) < 0.02
+    @test_throws ArgumentError device_run(cpu, s, c; physical=p, interior=InteriorModel())
+end

@@ -27,11 +27,12 @@ struct Physics{I,S,L}
     interior::I
     spin::S
     laws::L
-    radiogenic::Union{Nothing,Tuple{Float64,Float64}}
+    radiogenic::Vector{Tuple{Float64,Float64}} # (initial power, half-life) per source
     reference::Symbol # :none, :conductive or :segregating
+    planet::Union{Nothing,PG.PhysicalPlanet}
 end
 
-mutable struct DeviceRun{B,F,A,M,V,P,G,X,Y}
+mutable struct DeviceRun{B,F,A,M,V,P,G,X,Y,Z}
     backend::B
     n::Int
     config::Config
@@ -78,6 +79,11 @@ mutable struct DeviceRun{B,F,A,M,V,P,G,X,Y}
     thermal_solver::Symbol
     segregation_substeps::Int
     stats::Dict{Symbol,Int}
+    phys::Z
+    dt_min::Float64
+    dt_max::Float64
+    target_T::Float64
+    target_M::Float64
 end
 
 device_params(c::Config, ::Type{F}) where {F} = (;
@@ -154,7 +160,27 @@ function PG.device_run(
     conduction::Symbol=:explicit,
     newton::Integer=2,
     thermal_solver::Symbol=:multigrid,
+    physical::Union{Nothing,PG.PhysicalPlanet}=nothing,
+    dt_min::Real=1.0,
+    dt_max::Real=1.0e7,
+    target_temperature::Real=0.02,
+    target_metal::Real=0.05,
 ) where {F<:AbstractFloat}
+    if !isnothing(physical)
+        reference === false &&
+            isnothing(rotation) &&
+            isnothing(interior) &&
+            isnothing(melting) &&
+            isnothing(radiogenic) || throw(
+            ArgumentError(
+                "physical mode derives interior, melting and heat sources from the planet"
+            ),
+        )
+        interior = PG.physical_interior(physical)
+        melting = PG.physical_melting(physical)
+        radiogenic = PG.physical_isotopes(physical)
+        conduction = :implicit
+    end
     conduction in (:explicit, :implicit) ||
         throw(ArgumentError("conduction must be :explicit or :implicit"))
     solver in (:multigrid, :jacobi) || throw(ArgumentError("solver must be :multigrid or :jacobi"))
@@ -172,15 +198,21 @@ function PG.device_run(
         throw(ArgumentError("melting requires an interior model"))
     isfinite(dt) && dt > 0 || throw(ArgumentError("invalid dt"))
     heat = if isnothing(radiogenic)
-        nothing
+        Tuple{Float64,Float64}[]
+    elseif radiogenic isa NamedTuple
+        [(Float64(radiogenic.initial_power), Float64(radiogenic.half_life))]
     else
-        (Float64(radiogenic.initial_power), Float64(radiogenic.half_life))
+        [(Float64(a), Float64(b)) for (a, b) in radiogenic]
     end
     has_reference = reference !== false
     mode = if !has_reference
         :none
     elseif reference_mode === :auto
-        any(!isnothing, (interior, rotation, melting, heat)) ? :segregating : :conductive
+        if any(!isnothing, (interior, rotation, melting)) || !isempty(heat)
+            :segregating
+        else
+            :conductive
+        end
     else
         reference_mode in (:conductive, :segregating) ||
             throw(ArgumentError("reference_mode must be :auto, :conductive or :segregating"))
@@ -188,6 +220,7 @@ function PG.device_run(
     end
     !isnothing(melting) &&
         !has_reference &&
+        isnothing(physical) &&
         throw(ArgumentError("melting requires a reference sphere"))
     n = size(s.mask, 1)
     size(s.mask) == ntuple(_ -> c.resolution, 3) || throw(DimensionMismatch("config"))
@@ -232,7 +265,12 @@ function PG.device_run(
         nothing
     end
     physics = Physics(
-        interior, rotation, isnothing(melting) ? nothing : device_laws(melting, F), heat, mode
+        interior,
+        rotation,
+        isnothing(melting) ? nothing : device_laws(melting, F),
+        heat,
+        mode,
+        physical,
     )
     W = ntuple(_ -> zeros_dev(), 3)
     run = DeviceRun(
@@ -282,10 +320,22 @@ function PG.device_run(
         thermal_solver,
         1,
         Dict{Symbol,Int}(),
+        isnothing(physical) ? nothing : physical_fields(backend, n, physical, F),
+        Float64(dt_min),
+        Float64(dt_max),
+        Float64(target_temperature),
+        Float64(target_metal),
     )
     if implicit
         mg = run.thermal_multigrid
         launch(run, conduction_setup!, mg.levels[1].W..., run.exposed, mask, run.params, n)
+    end
+    if !isnothing(physical)
+        run.time = 0.0
+        interior!(run, planet)
+        phases!(run, planet)
+        launch(run, phase_energy!, planet.H, planet.T, planet.phases[3], run.params.latent)
+        equilibrate!(run, planet)
     end
     run
 end
@@ -327,7 +377,8 @@ function interior!(run, sp::Sphere)
         F(run.config.initial_temperature),
         F(D),
         run.n,
-        !isnothing(spin);
+        !isnothing(spin),
+        model.volume_fraction;
         ndrange=run.groups,
     )
     sums = Float64.(Array(run.group_sum))
@@ -542,16 +593,14 @@ function conduct_phases!(run, sp::Sphere)
     equilibrate!(run, sp)
 end
 
-function radiogenic_heat(run)
-    h = run.physics.radiogenic
-    isnothing(h) && return 0.0
-    PG.radiogenic_power(h[1], h[2], run.time, run.dt)
+function radiogenic_heat(run, dt=run.dt)
+    sum((PG.radiogenic_power(a, b, run.time, dt) for (a, b) in run.physics.radiogenic); init=0.0)
 end
 
-function decay!(run, sp::Sphere; energy::Bool)
+function decay!(run, sp::Sphere; energy::Bool, dt=run.dt)
     F = float_type(run)
     for (a, b, half_life, heat) in run.chains
-        fraction = F(-expm1(-log(2) * run.dt / half_life))
+        fraction = F(-expm1(-log(2) * dt / half_life))
         P, D = sp.tracers[a].mass, sp.tracers[b].mass
         if energy
             launch(run, decay_energy!, sp.H, P, D, run.mask, fraction, F(heat))
@@ -747,7 +796,7 @@ function segregate!(run, sp::Sphere)
     end
 end
 
-function segregate_once!(run, sp::Sphere, p, use_gravity)
+function segregate_once!(run, sp::Sphere, p, use_gravity; bulk=nothing, release=nothing)
     n, mask = run.n, run.mask
     F = float_type(run)
     Q, E = run.Q, run.E
@@ -762,7 +811,7 @@ function segregate_once!(run, sp::Sphere, p, use_gravity)
         sp.T,
         sp.factor,
         ph[1],
-        ph[3],
+        something(bulk, ph[3]),
         ph[4],
         ph[5],
         mask,
@@ -794,13 +843,26 @@ function segregate_once!(run, sp::Sphere, p, use_gravity)
     end
     launch(run, apply_faces!, run.tmp, sp.metal, Q..., n)
     copyto!(sp.metal, run.tmp)
+    isnothing(release) ||
+        launch(run, dissipation!, sp.H, Q..., sp.factor, mask, n, F(sp.centrifugal), release)
     use_phases && launch(run, apply_faces!, sp.H, sp.H, E..., n)
 end
 
 # ---------------------------------------------------------------- step
 
-function PG.device_step!(run::DeviceRun)
+function PG.device_step!(run::DeviceRun; limit::Real=Inf)
     empty!(run.stats)
+    if !isnothing(run.phys)
+        result = physical_step!(run, Float64(limit))
+        run.iteration += 1
+        KA.synchronize(run.backend)
+        return (;
+            result...,
+            thermal_iterations=get(run.stats, :thermal, 0),
+            equilibrium_iterations=get(run.stats, :equilibrium, 0),
+            segregation_substeps=run.segregation_substeps,
+        )
+    end
     F = float_type(run)
     s, r = run.s, run.r
     q = radiogenic_heat(run)

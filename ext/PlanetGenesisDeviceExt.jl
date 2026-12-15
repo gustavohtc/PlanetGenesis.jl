@@ -12,5 +12,6 @@ using KernelAbstractions: @kernel, @index
 include("device/kernels.jl")
 include("device/multigrid.jl")
 include("device/run.jl")
+include("device/physical.jl")
 
 end

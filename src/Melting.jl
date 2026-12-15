@@ -1,16 +1,29 @@
-"Linearized melting interval in dimensionless units for one material."
+"""
+Linearized melting interval in dimensionless units for one material. The
+onset rises with pressure at `slope` up to `knee` and at `upper` beyond it.
+"""
 struct MeltCurve
     solidus::Float64
     liquidus::Float64
     slope::Float64
     depression::Float64
     solute::Float64
-    function MeltCurve(s, l, k, d=0.0, x=0.0)
-        all(isfinite, (s, l, k, d, x)) && l > s > d * x && k >= 0 && d >= 0 && 0 <= x <= 1 ||
-            throw(ArgumentError("invalid melting interval or solute fraction"))
-        new(s, l, k, d, x)
+    knee::Float64
+    upper::Float64
+    function MeltCurve(s, l, k, d=0.0, x=0.0, knee=Inf, upper=k)
+        all(isfinite, (s, l, k, d, x, upper)) &&
+            l > s > d * x &&
+            k >= 0 &&
+            upper >= 0 &&
+            d >= 0 &&
+            0 <= x <= 1 &&
+            knee >= 0 || throw(ArgumentError("invalid melting interval or solute fraction"))
+        new(s, l, k, d, x, knee, upper)
     end
 end
+
+@inline melt_onset(a::MeltCurve, p) =
+    a.solidus + a.slope * p + (a.upper - a.slope) * max(p - a.knee, 0.0) - a.depression * a.solute
 
 struct MeltModel
     metal::MeltCurve
@@ -18,8 +31,7 @@ struct MeltModel
 end
 
 @inline function melt_fraction(t, p, a::MeltCurve)
-    onset = a.solidus + a.slope * p - a.depression * a.solute
-    clamp((t - onset) / (a.liquidus - a.solidus), 0.0, 1.0)
+    clamp((t - melt_onset(a, p)) / (a.liquidus - a.solidus), 0.0, 1.0)
 end
 
 @inline function phase_split(t, p, m, laws::MeltModel)
@@ -31,8 +43,8 @@ end
 function phase_temperature(h, p, m, L, laws)
     L == 0 && return h
     a, b = laws.metal, laws.silicate
-    sa = a.solidus + a.slope * p - a.depression * a.solute
-    sb = b.solidus + b.slope * p - b.depression * b.solute
+    sa = melt_onset(a, p)
+    sb = melt_onset(b, p)
     wa = a.liquidus - a.solidus
     wb = b.liquidus - b.solidus
     h <= min(sa, sb) && return h

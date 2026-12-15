@@ -9,15 +9,21 @@ function viewer(dir)
     n = c.resolution
     data = UInt8[]
     steps = Int[]
+    # Temperature scale: the initial maximum, or the hottest snapshot if higher.
+    tmax = max(
+        c.initial_temperature + c.initial_noise,
+        maximum(maximum(load_snapshot(f).temperature) for f in files),
+    )
     for file in files
         s = load_snapshot(file)
         push!(steps, s.iteration)
         liquid = if isnothing(laws)
             liquid_fraction.(s.temperature, Ref(c))
         else
-            phase_fields(s, c, rotating_interior(s, c, model, spin).fields.pressure, laws).bulk
+            f = background(s, c, model, spin)
+            phase_fields(s, c, isnothing(spin) ? f.pressure : f.fields.pressure, laws).bulk
         end
-        for field in (s.temperature ./ (c.initial_temperature + c.initial_noise), s.metal, liquid)
+        for field in (s.temperature ./ tmax, s.metal, liquid)
             append!(data, vec(ifelse.(s.mask, round.(UInt8, 254 .* clamp.(field, 0, 1)), 0xff)))
         end
     end
@@ -33,7 +39,7 @@ function viewer(dir)
             "@DATA@" => base64encode(data),
             "@N@" => string(n),
             "@STEPS@" => string(steps),
-            "@MAX@" => string(c.initial_temperature + c.initial_noise),
+            "@MAX@" => string(tmax),
         ),
     )
 end

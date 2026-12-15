@@ -1,8 +1,19 @@
-"Dimensionless material parameters for a fixed-mass, fixed-radius sphere."
+"""
+Dimensionless material parameters for a fixed-mass, fixed-radius sphere. The
+metal field is a mass fraction (additive specific volumes) by default, or a
+volume fraction (additive densities) with `volume_fraction=true`.
+"""
 Base.@kwdef struct InteriorModel
     density_ratio::Float64 = 2.0
     expansion::Float64 = 0.03
     compressibility::Float64 = 0.1
+    volume_fraction::Bool = false
+end
+
+@inline function uncompressed_density(model, t, m, t0)
+    D = model.density_ratio
+    mix = model.volume_fraction ? 1 - m + m * D : 1 / (1 - m + m / D)
+    exp(-model.expansion * (t - t0)) * mix
 end
 
 # Shell gravitational acceleration g(r)=a*r+b/r², with G M(R)/R² = 1.
@@ -58,9 +69,7 @@ function solve_interior(s, c, model, omega2, momentum, buffers)
         s.mask[i] || continue
         k = shell(s.radius[i])
         # Additive specific volumes, with metal expressed as mass fraction.
-        d =
-            exp(-alpha * (s.temperature[i] - c.initial_temperature)) /
-            (1 - s.metal[i] + s.metal[i] / D)
+        d = uncompressed_density(model, s.temperature[i], s.metal[i], c.initial_temperature)
         isfinite(d) && d > 0 || error("invalid local density")
         density[i] = d
         base[k] += d

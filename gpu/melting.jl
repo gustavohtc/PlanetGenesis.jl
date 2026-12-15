@@ -91,7 +91,11 @@ function run_device_melting(
     open(joinpath(dir, "timing.toml"), "w") do io
         TOML.print(
             io,
-            Dict("backend" => string(typeof(backend)), "seconds" => elapsed, "julia" => string(VERSION)),
+            Dict(
+                "backend" => string(typeof(backend)),
+                "seconds" => elapsed,
+                "julia" => string(VERSION),
+            ),
         )
     end
     println("Simulation with snapshots: ", elapsed, " s")
