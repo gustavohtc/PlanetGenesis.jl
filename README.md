@@ -238,3 +238,31 @@ A retomada usa step_melting! com os dois snapshots sincronizados, spin.toml,
 as curvas salvas e a mesma configuração radiogênica. O balanço térmico deste
 modo usa phase_energy nos pontos ativos. thermal_content(s,c) continua
 calculando a referência antiga com uma única curva.
+
+## Decaimento radioativo, empuxo composicional e heterogeneidade
+
+`DecayChain(pai, filho; half_life, heat)` liga uma fonte de calor a um par de
+traçadores. O pai decai exatamente por `exp(−λ dt)` em cada célula. O inventário
+decaído passa ao filho, conservando os átomos, e o calor entra na entalpia da
+**mesma célula**. Como os traçadores têm afinidade metal/silicato, o calor segue
+a química: um emissor siderófilo aquece a região rica em metal e um litófilo
+aquece o silicato. Os emissores são hipotéticos, não K, U ou Th calibrados.
+`step_decaying!(s, c, cadeias...)` executa `step_traced!` seguido de `decay!`.
+
+`compositional_buoyancy` (padrão 0) acrescenta o peso do metal ao empuxo de
+Darcy. A força usa o desvio do metal em relação à média das células com
+**exatamente o mesmo raio**. Na malha, n²r² é inteiro, então qualquer
+estratificação radial fica em equilíbrio discreto e só anomalias laterais
+movem o material. Com o coeficiente em 0, os resultados são idênticos bit a bit
+aos anteriores.
+
+`heterogeneity(s, campo)` separa a variabilidade de um campo em uma parte
+radial e uma lateral (dentro de cada casca). `field_correlation(s, a, b)`
+mede a correlação entre dois campos nas células ativas.
+
+```sh
+julia --project=. examples/decay.jl simulations/decay64 240        # sem empuxo composicional
+julia --project=. examples/decay.jl simulations/decay64_cb8 240 8  # coeficiente 8
+```
+
+Resultados e limites em [docs/PROGRESSO.md](docs/PROGRESSO.md#decaimento-ligado-à-química).

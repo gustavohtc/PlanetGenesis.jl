@@ -16,7 +16,7 @@ function heating_step!(s::VolumeState, c::Config, h::Heating)
         isfinite(h.half_life) &&
         h.gravity_factor >= 0 &&
         isfinite(h.gravity_factor) || throw(ArgumentError("invalid heat source"))
-    c.buoyancy == 0 || throw(ArgumentError("isolated conduction experiment only"))
+    !flows(c) || throw(ArgumentError("isolated conduction experiment only"))
     before = thermal_content(s, c)
     loss = thermal_exchange!(s, c)
     old = copy(s.metal)

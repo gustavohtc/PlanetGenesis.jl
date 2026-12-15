@@ -14,6 +14,7 @@ Base.@kwdef struct Config
     segregation::Float64 = 0.20
     mixing::Float64 = 0.01
     buoyancy::Float64 = 0.0
+    compositional_buoyancy::Float64 = 0.0
     latent_heat::Float64 = 0.0
     mobility_floor::Float64 = 1.0
 end
@@ -22,6 +23,8 @@ function validate(c::Config)
     0 < c.mobility_floor <= 1 || throw(ArgumentError("mobility_floor must be in (0,1]"))
     isfinite(c.latent_heat) && c.latent_heat >= 0 || throw(ArgumentError("invalid latent heat"))
     isfinite(c.buoyancy) && c.buoyancy >= 0 || throw(ArgumentError("invalid buoyancy"))
+    isfinite(c.compositional_buoyancy) && c.compositional_buoyancy >= 0 ||
+        throw(ArgumentError("invalid compositional buoyancy"))
     c.resolution >= 8 || throw(ArgumentError("resolution >= 8"))
     c.steps >= 0 && c.snapshot_interval > 0 || throw(ArgumentError("invalid step counts"))
     all(x -> isfinite(x) && 0 <= x <= 0.25, (c.thermal_diffusion, c.boundary_cooling)) ||
@@ -51,9 +54,14 @@ mutable struct PlanetState
     iteration::Int
 end
 
+"True when either buoyancy source can drive flow."
+flows(c::Config) = c.buoyancy > 0 || c.compositional_buoyancy > 0
+
 @inline liquid_fraction(t, c::Config) = clamp((t - c.solidus) / (c.liquidus - c.solidus), 0.0, 1.0)
 
 function initialize(c::Config=Config())
+    c.compositional_buoyancy == 0 ||
+        throw(ArgumentError("compositional buoyancy requires initialize_volume"))
     c.latent_heat == 0 || throw(ArgumentError("latent heat requires initialize_volume"))
     c.mobility_floor == 1 || throw(ArgumentError("variable mobility requires initialize_volume"))
     validate(c)

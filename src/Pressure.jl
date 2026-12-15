@@ -21,6 +21,32 @@ end
 struct CPU end
 prepare_pressure(::CPU, faces, n) = nothing
 
+"""
+    lateral_anomaly(s, field)
+
+Deviation of `field` from its mean over the cells at exactly the same distance
+from the center. Cell centers have integer `n² r²`, so the groups are exact:
+a radially symmetric field returns zero everywhere.
+"""
+function lateral_anomaly(s::VolumeState, field)
+    n = size(s.mask, 1)
+    key(I) = 1 + sum(d -> (2I[d] - 1 - n)^2, 1:3)
+    total = zeros(3n^2 + 1)
+    cells = zeros(Int, 3n^2 + 1)
+    for I in CartesianIndices(s.mask)
+        s.mask[I] || continue
+        total[key(I)] += field[I]
+        cells[key(I)] += 1
+    end
+    out = zero(field)
+    for I in CartesianIndices(s.mask)
+        s.mask[I] || continue
+        k = key(I)
+        out[I] = field[I] - total[k] / cells[k]
+    end
+    out
+end
+
 function pressure_projection(
     s::VolumeState, c::Config; reference=nothing, interior=nothing, melt=nothing, backend=CPU()
 )
@@ -28,6 +54,9 @@ function pressure_projection(
     if reference !== nothing
         size(reference) == size(T) || throw(DimensionMismatch("reference temperature"))
     end
+    # Composition acts through its deviation from the exact radial mean, so
+    # any radially stratified state is in discrete hydrostatic balance.
+    excess = c.compositional_buoyancy > 0 ? lateral_anomaly(s, s.metal) : nothing
     mobile(I) = isnothing(melt) ? T[I] > c.solidus : melt[I] > 0
     mobility(I) = isnothing(melt) ? relative_mobility(T[I], c) : c.mobility_floor^(1 - melt[I])
     n = size(T, 1)
@@ -53,7 +82,13 @@ function pressure_projection(
             else
                 ((T[I] - reference[I]) + (T[J] - reference[J])) / 2
             end
-            b = w * c.buoyancy * (2I[d] / n - 1) * anomaly * gravity_scale(interior, I, J, d)
+            g = gravity_scale(interior, I, J, d)
+            b = w * c.buoyancy * (2I[d] / n - 1) * anomaly * g
+            if c.compositional_buoyancy > 0
+                # Metal is denser than silicate: an excess of metal pulls inward.
+                e = (excess[I] + excess[J]) / 2
+                b -= w * c.compositional_buoyancy * (2I[d] / n - 1) * e * g
+            end
             U[d][I] = b
             r[I] += b
             r[J] -= b

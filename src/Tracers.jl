@@ -45,7 +45,7 @@ end
 function step_traced!(s::VolumeState, c::Config, tracers::TraceField...)
     check_tracers(s, tracers)
     loss = thermal_exchange!(s, c)
-    c.buoyancy > 0 && convect!(s, c, tracers)
+    flows(c) && convect!(s, c, tracers)
     segregation_step!(s, c, tracers)
     s.iteration += 1
     loss

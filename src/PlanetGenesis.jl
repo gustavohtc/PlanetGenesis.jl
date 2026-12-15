@@ -4,6 +4,7 @@ using CRC32c, Random, Serialization, TOML
 
 export snapshot_name, snapshot_files, migrate_legacy, StorageError
 export save_checkpoint, load_checkpoint, TraceField, step_traced!
+export DecayChain, decay!, step_decaying!, heterogeneity, field_correlation
 export partition_trace, ReactionNetwork, react
 export TimePolicy, ModelClock, model_time, advance_to!, save_timed_checkpoint, load_timed_checkpoint
 export CPU, MeltCurve, MeltModel, phase_split, phase_fields, phase_energy, step_melting!
@@ -39,6 +40,8 @@ include("Pressure.jl")
 include("Chemistry.jl")
 include("Tracers.jl")
 include("Reference.jl")
+include("Decay.jl")
+include("Heterogeneity.jl")
 include("Heating.jl")
 include("SelfGravity.jl")
 include("Rotation.jl")
@@ -56,7 +59,7 @@ end
 function advance!(s::Union{PlanetState,VolumeState}, c::Config, backend=CPU())
     s isa PlanetState && !(backend isa CPU) && throw(ArgumentError("GPU requires a volume state"))
     loss = thermal_exchange!(s, c)
-    if c.buoyancy > 0
+    if flows(c)
         flow =
             s isa VolumeState ? pressure_projection(s, c; backend).fluxes : convection_fluxes(s, c)
         convect!(s, c, (), flow)

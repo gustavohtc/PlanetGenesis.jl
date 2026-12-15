@@ -42,6 +42,7 @@ function time_config(c::Config, policy::TimePolicy, dt)
                 mixing=c.mixing * diffusion,
                 segregation=c.segregation * transport,
                 buoyancy=c.buoyancy * transport,
+                compositional_buoyancy=c.compositional_buoyancy * transport,
             ),
         )...,
     )
