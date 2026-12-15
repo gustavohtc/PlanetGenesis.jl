@@ -47,7 +47,7 @@ function run_case(
         (neutral, source)
     end
     metal0 = sum(s.metal)
-    run = device_run(MetalBackend(), s, c, chains...; advection=scheme, decay_dt=dt, conduction)
+    run = device_run(MetalBackend(), s, c, chains...; advection=scheme, dt, conduction)
     peak = 0
     clock = @elapsed for i in 1:steps
         peak = max(peak, device_step!(run).substeps)

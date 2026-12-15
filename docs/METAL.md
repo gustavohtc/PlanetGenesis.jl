@@ -148,3 +148,35 @@ Medido nesta máquina (M5 Pro). Em 128³ o tempo restante divide-se entre os
 solves de pressão e de condução e é limitado pela banda de memória. Lançar
 kernels custa ~3 µs. Novos ganhos exigem fundir kernels ou reduzir as passagens
 pela malha.
+
+## Passo único na GPU
+
+`device_run` cobre todos os modelos de CPU por opções; as funções `step_*!`
+ficam como implementação de referência dos testes:
+
+| modelo de CPU      | opções de `device_run`                                   |
+|:-------------------|:---------------------------------------------------------|
+| `step_decaying!`   | cadeias de decaimento                                    |
+| `step_referenced!` | `reference=true`                                         |
+| `step_radiogenic!` | `reference`, `radiogenic=(; initial_power, half_life)`   |
+| `step_interior!`   | `reference`, `interior=InteriorModel()`                  |
+| `step_rotating!`   | `reference`, `interior`, `rotation`                      |
+| `step_melting!`    | `reference`, `interior`, `melting`, rotação opcional     |
+
+Em Float64 no backend CPU do KernelAbstractions, os quatro modelos coincidem
+com a CPU em ~1e-12 após 8 passos (16³). O perfil hidrostático 1D continua no
+host: só somas por raio (≈ n²/… grupos) atravessam o barramento.
+
+Custo por passo em 64³, Float32, M5 Pro (projeção multigrid, condução explícita):
+
+| modo                       | ms/passo | observação                          |
+|:---------------------------|---------:|:------------------------------------|
+| direto com referência      |      8,6 |                                     |
+| gravidade própria + calor  |      9,4 |                                     |
+| rotação                    |       66 | 7 correções de Coriolis, ~39 it. CG |
+| fusão por material + rotação |     79 | + ~10 iterações de equilíbrio       |
+
+A rotação domina: cada termo da série de Neumann de Darcy–Coriolis exige uma
+projeção. Também são novos: traçadores e decaimento no modo de fusão (calor na
+energia de dois materiais; partição com a fração fundida do silicato) e
+condução implícita no modo de fusão (Newton sobre H(T) de dois materiais).

@@ -179,3 +179,52 @@ end
     @test sum(f.metal) ≈ sum(s.metal) rtol = 1e-12
     @test 0 <= minimum(f.metal[f.mask]) && maximum(f.metal) <= 1
 end
+
+# Unified step: each host model is one combination of options.
+@testset "Unified device step" begin
+    cpu = KernelAbstractions.CPU()
+    c = Config(; resolution=16, segregation=0.08, latent_heat=0.3, buoyancy=2, mobility_floor=0.1)
+    model = InteriorModel()
+    laws = MeltModel(MeltCurve(0.43, 0.61, 0.36, 0.8, 0.05), MeltCurve(0.35, 0.65, 0.20, 2, 0.005))
+    heat = (; initial_power=2e-3, half_life=20.0)
+    spin = initialize_rotation(initialize_volume(c), c, model; omega=0.15, drag_time=0.5)
+    cases = (
+        ((s, r) -> step_radiogenic!(s, r, c; heat...), (; radiogenic=heat)),
+        ((s, r) -> step_interior!(s, r, c, model; heat...), (; interior=model, radiogenic=heat)),
+        (
+            (s, r) -> step_rotating!(s, r, c, model, spin; heat...),
+            (; interior=model, rotation=spin, radiogenic=heat),
+        ),
+        (
+            (s, r) -> step_melting!(s, r, c, model, spin, laws; heat...),
+            (; interior=model, rotation=spin, melting=laws, radiogenic=heat),
+        ),
+    )
+    for (host, options) in cases
+        s, r = initialize_volume(c), conduction_reference(c)
+        run = device_run(cpu, deepcopy(s), c; eltype=Float64, reference=deepcopy(r), options...)
+        for _ in 1:8
+            host(s, r)
+            device_step!(run)
+        end
+        f = device_fetch(run)
+        @test f.state.iteration == s.iteration == 8
+        @test maximum(abs, f.state.temperature - s.temperature) < 1e-10
+        @test maximum(abs, f.state.metal - s.metal) < 1e-10
+        @test maximum(abs, f.reference.temperature - r.temperature) < 1e-10
+        @test maximum(abs, f.reference.metal - r.metal) < 1e-10
+    end
+    # Float32 on Metal follows the melting model with rotation.
+    s, r = initialize_volume(c), conduction_reference(c)
+    run = device_run(MetalBackend(), deepcopy(s), c; reference=deepcopy(r), last(cases)[2]...)
+    for _ in 1:8
+        step_melting!(s, r, c, model, spin, laws; heat...)
+        device_step!(run)
+    end
+    f = device_fetch(run)
+    @test maximum(abs, f.state.temperature - s.temperature) < 1e-3
+    @test abs(sum(f.state.metal) / sum(s.metal) - 1) < 1e-6
+    s = initialize_volume(c)
+    @test_throws ArgumentError device_run(cpu, s, c; rotation=spin)
+    @test_throws ArgumentError device_run(cpu, s, c; interior=model, melting=laws)
+end
