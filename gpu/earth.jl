@@ -68,7 +68,7 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
     steps = 0
     mkpath(joinpath(dir, "surface"))
     open(joinpath(dir, "metrics.csv"), "w") do io
-        header = "step,years,dt,heat_flow_TW,heat_pipe_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,magma_ocean_depth,H2O_bar,CO2_bar,crust_mean_km,crust_max_km,wall_seconds"
+        header = "step,years,dt,heat_flow_TW,heat_pipe_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,magma_ocean_depth,H2O_bar,CO2_bar,crust_mean_km,crust_max_km,climate_T,ocean_km,carbonates_bar,wall_seconds"
         println(io, header)
         flow = pipe = dt = 0.0
         for (k, target) in enumerate(times)
@@ -84,6 +84,8 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
             bar = surface_pressure.(Ref(p), v.atmosphere) ./ 1e5
             crust = (v.crust_volume / (4π * p.radius^2) / 1e3, maximum(v.crust) / 1e3)
             wall = (time_ns() - started) / 1e9
+            ocean = v.ocean / 1000 / (4π * p.radius^2) / 1e3 # km of liquid water
+            carbonates = surface_pressure(p, v.crust_store[2]) / 1e5
             row = (
                 steps,
                 f.time,
@@ -94,6 +96,9 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
                 v.ocean_depth,
                 bar...,
                 crust...,
+                v.surface_temperature,
+                ocean,
+                carbonates,
                 wall,
             )
             println(io, join(row, ','))
@@ -107,8 +112,10 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
                 "  fluxo=",
                 r3(flow / 1e12),
                 " TW  T sup=",
-                round(Int, d.surface_temperature),
-                " K  CMB=",
+                round(Int, v.surface_temperature),
+                " K  oceano=",
+                r3(ocean),
+                " km  CMB=",
                 round(Int, d.cmb_temperature),
                 " K  núcleo líquido=",
                 r3(d.liquid_core),

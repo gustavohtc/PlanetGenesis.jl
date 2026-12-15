@@ -960,6 +960,9 @@ function PG.device_fetch(run::DeviceRun)
             crust=Float64.(Array(v.crust)),
             crust_volume=v.crust_volume,
             ocean_depth=v.ocean_depth,
+            surface_temperature=v.surface_temperature,
+            ocean=v.ocean,
+            weathered=v.weathered,
         )
     end
     (; state=s, tracers, reference, time=run.time, volatiles)

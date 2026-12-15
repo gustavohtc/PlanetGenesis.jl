@@ -192,6 +192,24 @@ end
     end
 end
 
+# Interior conductance to the surface per cell (W/K per face area): conduction
+# and eddy transport across half a cell, or the thermal boundary layer of
+# vigorous convection, q = 0.089 k ΔT (ρgαΔT/(κη))^(1/3) (Solomatov), which
+# controls a magma ocean. ΔT uses the previous surface temperature `Tsurf`.
+@kernel function boundary_conductance!(O, K, E, logeta, T, exposed, mask, q, Tsurf)
+    I = @index(Global, Cartesian)
+    F = eltype(O)
+    @inbounds O[I] = if mask[I] != 0x00 && exposed[I] > zero(F)
+        bulk = (K[I] + q.C * E[I]) / (q.dx / 2)
+        dT = max(T[I] - Tsurf, zero(F)) * q.Ts
+        kappa = K[I] / q.C
+        layer = F(0.089) * K[I] * cbrt(q.rho * q.gs * q.alpha * dT / (kappa * exp(logeta[I])))
+        exposed[I] * max(bulk, layer)
+    else
+        zero(F)
+    end
+end
+
 # Conservative update Hn = H - L X - cool (X - exterior), L the face Laplacian.
 @kernel function conduct_cells!(Hn, H, L, X, cool, mask, exterior)
     I = @index(Global, Cartesian)
@@ -395,7 +413,54 @@ function physical_step!(run, limit)
     W = mg.levels[1].W
     launch(run, physical_faces!, W..., ph.k, ph.eddy, mask, q, dts, n)
     launch(run, adiabatic_source!, ph.source, ph.gamma, ph.eddy, mask, q, dts, n)
-    launch(run, surface_conductance!, ph.cool, s.T, ph.k, ph.eddy, run.exposed, mask, q, dts)
+    planet = run.physics.planet
+    if isnothing(planet.climate) || isnothing(ph.vol)
+        launch(run, surface_conductance!, ph.cool, s.T, ph.k, ph.eddy, run.exposed, mask, q, dts)
+    else
+        # Surface temperature from the climate: conduction from the top cells
+        # balances outgoing minus absorbed radiation.
+        launch(
+            run,
+            boundary_conductance!,
+            ph.cool,
+            ph.k,
+            ph.eddy,
+            ph.logeta,
+            s.T,
+            run.exposed,
+            mask,
+            q,
+            F(ph.vol.surface_temperature / Float64(q.Ts)),
+        )
+        face = Float64(q.dx)^2
+        G = Float64(sum(ph.cool)) * face
+        GT = Float64(dot(ph.cool, s.T)) * face * Float64(q.Ts)
+        col = surface_columns(planet, ph.vol)
+        Ttop = G > 0 ? GT / G : planet.surface_temperature
+        Tsurf = PG.surface_temperature(
+            planet.climate, run.time, G / col.area, Ttop, col.W, col.C, PG.surface_gravity(planet)
+        )
+        ph.vol.surface_temperature = Tsurf
+        ph.vol.conductance = G / col.area
+        ph.vol.top_temperature = Ttop
+        # Linearize the loss in the top temperature: the interior conductance h
+        # in series with the radiative response r = d(OLR)/dT, around the
+        # current balance F0 = h (Ttop - Tsurf). The implicit solve then sees
+        # h r/(h + r) (T - T_ext), which keeps large h stable.
+        g = PG.surface_gravity(planet)
+        olr(T) = PG.outgoing(planet.climate, T, col.W, col.C, g)
+        r = max((olr(Tsurf + 1) - olr(max(Tsurf - 1, 1.0))) / 2, 1e-3)
+        h = G / col.area
+        if h > 0
+            effective = h * r / (h + r)
+            outside = Ttop - h * (Ttop - Tsurf) / effective
+            ph.cool .*= F(effective / h)
+            run.params = merge(run.params, (; exterior=F(outside / Float64(q.Ts))))
+        else
+            run.params = merge(run.params, (; exterior=F(Tsurf / Float64(q.Ts))))
+        end
+        ph.cool .*= dts / (q.C * q.dx)
+    end
     # Backward Euler on the two-material energy.
     p = run.params
     launch(run, phase_energy!, s.H, s.T, s.phases[3], p.latent)
@@ -470,5 +535,6 @@ function physical_step!(run, limit)
     run.time += dt
     seconds = dt * PG.SECONDS_PER_YEAR
     flow = loss * Float64(q.C) * Float64(q.Ts) * Float64(q.dx)^3 / seconds
+    climate_update!(run, dt, flow + pipe)
     (; dt, heat_flow=flow + pipe, heat_pipe=pipe, change_T, change_M)
 end

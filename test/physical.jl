@@ -45,3 +45,26 @@ end
     @test degassed_mass(p, water, 0.0, 1e24, 0.0) == 0
     @test surface_pressure(p, 5.1e18) / 1e5 ≈ 0.98 rtol = 0.02 # Earth's atmosphere
 end
+
+@testset "Climate" begin
+    c = Climate()
+    g = 9.82
+    W = 1.4e21 / 5.1e14 # today's ocean, kg/m²
+    @test surface_temperature(c, 4.5e9, 0.0, 0.0, W, 40 / g, g) ≈ 288 atol = 1
+    @test faint_sun(c, 0.0) < 0.75 * faint_sun(c, 4.5e9) # faint young Sun
+    # More CO₂ is warmer; an interior heat flow of 0.1 W/m² barely matters.
+    T(p) = surface_temperature(c, 0.0, 0.0, 0.0, W, p / g, g)
+    @test T(40) < T(1e4) < T(1e5) < T(1e6)
+    @test surface_temperature(c, 4.5e9, 1e-3, 388.0, W, 40 / g, g) - 288 < 1
+    # Runaway greenhouse: with an ocean, the outgoing flux has a ceiling.
+    limit = maximum(outgoing(c, T, W, 40 / g, g) for T in 200:1:640)
+    @test 250 < limit < 320
+    @test water_split(c, 700.0, 1e21, 5.1e14, g).ocean == 0 # supercritical
+    @test water_split(c, 288.0, 1e21, 5.1e14, g).ocean > 0.99e21
+    # Weathering needs liquid water and rises with temperature and CO₂.
+    @test weathering_rate(c, 260.0, 40.0, 1.0) == 0
+    @test weathering_rate(c, 300.0, 40.0, 0.0) == 0
+    @test weathering_rate(c, 288.0, 40.0, 1.0) ≈ c.weathering
+    @test weathering_rate(c, 300.0, 40.0, 1.0) > weathering_rate(c, 290.0, 40.0, 1.0)
+    @test recycling_rate(c, 1e20, c.reference_heat_flow) ≈ 1e20 / c.recycling_time
+end

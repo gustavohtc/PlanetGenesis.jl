@@ -122,12 +122,14 @@ Base.@kwdef struct PhysicalPlanet
     segregation_cap::Float64 = 0.5
     volatiles::Vector{Volatile} = collect(EARTH_VOLATILES)
     retained_melt::Float64 = 0.01 # porosity left behind by melt extraction
+    fertility::Float64 = 0.2 # basaltic fraction a mantle source can yield
     grain_size::Float64 = 3.0e-3 # m, sets the permeability a² φ³ / 1000
     melt_buoyancy::Float64 = 400.0 # kg/m³, melt lighter than its residue
     magma_viscosity::Float64 = 1.0 # Pa s, percolating basaltic melt
     density_crossover::Float64 = 1.5e10 # Pa: deeper melts are denser than their residue
     outgassing::Float64 = 0.5 # fraction of extracted volatiles erupted at the surface
     nitrogen_pressure::Float64 = 1.0e5 # Pa of inert background gas
+    climate::Union{Nothing,Climate} = Climate() # nothing: fixed surface, grey emissivity
 end
 
 surface_gravity(p::PhysicalPlanet) = 4π / 3 * GRAVITATIONAL_CONSTANT * p.mean_density * p.radius

@@ -9,6 +9,7 @@ mutable struct Volatiles{A,C}
     moved::Vector{A} # per-cell scratch
     connected::A # 1 inside the surface magma ocean
     extracted::A # silicate volume fraction extracted this step
+    depleted::A # cumulative extracted fraction of the silicate (fertility used)
     crust::C # crust thickness map (m), latitude × longitude
     increment::C # this step's crust, before normalization
     area::C # pixel areas (m²)
@@ -17,6 +18,11 @@ mutable struct Volatiles{A,C}
     ocean_depth::Float64 # depth of the surface magma ocean (fraction of radius)
     heat_pipe::Float64 # W, last step
     crust_volume::Float64 # m³ extracted to the surface, cumulative
+    surface_temperature::Float64 # K
+    ocean::Float64 # kg of liquid surface water
+    weathered::Float64 # kg CO₂ drawn into carbonates, cumulative
+    conductance::Float64 # W/m²/K, interior to surface (area mean)
+    top_temperature::Float64 # K, conductance-weighted top cells
 end
 
 function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, ::Type{F}) where {F}
@@ -27,6 +33,7 @@ function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, ::Type{F}) wher
         [z() for _ in p.volatiles],
         z(),
         z(),
+        z(),
         KA.zeros(backend, F, 2n, 4n),
         KA.zeros(backend, F, 2n, 4n),
         pixel_areas(backend, 2n, 4n, p.radius, F),
@@ -35,7 +42,66 @@ function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, ::Type{F}) wher
         0.0,
         0.0,
         0.0,
+        p.surface_temperature,
+        0.0,
+        0.0,
+        0.0,
+        p.surface_temperature,
     )
+end
+
+species(p, name) = findfirst(v -> v.name == name, p.volatiles)
+
+"Surface water and CO₂ columns (kg/m²) and their indices."
+function surface_columns(p, v)
+    area = 4π * p.radius^2
+    w, k = species(p, "H2O"), species(p, "CO2")
+    W = isnothing(w) ? 0.0 : v.atmosphere[w] / area
+    C = isnothing(k) ? 0.0 : v.atmosphere[k] / area
+    (; W, C, w, k, area)
+end
+
+"""
+Carbonate–silicate cycle and water partition after a step of `dt` years.
+Weathering is implicit (backward Euler with the surface temperature in
+equilibrium with the final CO₂), so steps of millions of years do not oscillate.
+"""
+function climate_update!(run, dt, heat_flow)
+    p = run.physics.planet
+    c = p.climate
+    v = run.phys.vol
+    (isnothing(c) || isnothing(v)) && return nothing
+    g = PG.surface_gravity(p)
+    col = surface_columns(p, v)
+    temperature(carbon) = PG.surface_temperature(
+        c, run.time, v.conductance, v.top_temperature, col.W, carbon / col.area, g
+    )
+    if !isnothing(col.k)
+        k = col.k
+        a0 = v.atmosphere[k]
+        back = min(PG.recycling_rate(c, v.crust_store[k], heat_flow) * dt, v.crust_store[k])
+        ocean = PG.water_split(c, v.surface_temperature, col.W * col.area, col.area, g).ocean
+        function residual(a)
+            T = temperature(a)
+            o = PG.water_split(c, T, col.W * col.area, col.area, g).ocean
+            a - a0 - back + PG.weathering_rate(c, T, PG.surface_pressure(p, a), o) * dt
+        end
+        lo, hi = 0.0, a0 + back
+        if residual(lo) < 0 # weathering cannot empty the atmosphere
+            for _ in 1:60
+                mid = (lo + hi) / 2
+                residual(mid) > 0 ? (hi = mid) : (lo = mid)
+            end
+        end
+        a = (lo + hi) / 2
+        drawn = a0 + back - a
+        v.atmosphere[k] = a
+        v.crust_store[k] += drawn - back
+        v.weathered += drawn
+    end
+    v.surface_temperature = temperature(isnothing(col.k) ? 0.0 : v.atmosphere[col.k])
+    v.ocean = PG.water_split(c, v.surface_temperature, col.W * col.area, col.area, g).ocean
+    nothing
 end
 
 function pixel_areas(backend, nlat, nlon, R, ::Type{F}) where {F}
@@ -49,19 +115,22 @@ end
 # Melt above the retained porosity in cells outside the magma ocean, limited
 # by percolation: the fraction v dt / depth reaches the surface this step,
 # with Kozeny–Carman speed v = a² φ² Δρ g / (1000 η).
-@kernel function extract_melt!(X, ps, M, P, conn, mask, retained, perc, crossover, n)
+@kernel function extract_melt!(X, D, ps, M, P, conn, mask, retained, perc, crossover, fertility, n)
     I = @index(Global, Cartesian)
     F = eltype(X)
-    @inbounds X[I] = if mask[I] != 0x00 && conn[I] == zero(F) && P[I] < crossover
+    @inbounds if mask[I] != 0x00 && conn[I] == zero(F) && P[I] < crossover
         phi = ps[I]
         x = cell_coord(I[1], n, F)
         y = cell_coord(I[2], n, F)
         z = cell_coord(I[3], n, F)
         depth = max(one(F) - sqrt(x * x + y * y + z * z), one(F) / F(n))
         fraction = min(one(F), perc * phi * phi / depth)
-        (one(F) - M[I]) * max(phi - retained, zero(F)) * fraction
+        # Only the fertile (basaltic) part of the source can leave.
+        share = min(max(phi - retained, zero(F)) * fraction, max(fertility - D[I], zero(F)))
+        D[I] += share
+        X[I] = (one(F) - M[I]) * share
     else
-        zero(F)
+        X[I] = zero(F)
     end
 end
 
@@ -215,6 +284,7 @@ function volatiles!(run, dt)
         run,
         extract_melt!,
         v.extracted,
+        v.depleted,
         ps,
         s.metal,
         s.pressure,
@@ -223,6 +293,7 @@ function volatiles!(run, dt)
         F(p.retained_melt),
         F(perc),
         F(p.density_crossover / PG.pressure_scale(p)),
+        F(p.fertility),
         n,
     )
     cell_mass = p.silicate_density * (2p.radius / n)^3

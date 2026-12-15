@@ -5,6 +5,8 @@ using CRC32c, Random, Serialization, TOML
 export device_run, device_step!, device_fetch
 export PhysicalPlanet, PhysicalCurve, Isotope, physical_config, physical_state
 export physical_melting, physical_interior, physical_isotopes, pressure_scale, surface_gravity
+export Climate, faint_sun, saturation_pressure, outgoing, surface_temperature, water_split
+export weathering_rate, recycling_rate
 export metal_volume_fraction, SECONDS_PER_YEAR, Volatile, surface_pressure, degassed_mass
 export snapshot_name, snapshot_files, migrate_legacy, StorageError
 export save_checkpoint, load_checkpoint, TraceField, step_traced!
@@ -50,6 +52,7 @@ include("Heating.jl")
 include("SelfGravity.jl")
 include("Rotation.jl")
 include("Melting.jl")
+include("Climate.jl")
 include("Physical.jl")
 include("TimeLevels.jl")
 include("Storage.jl")

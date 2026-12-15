@@ -454,6 +454,41 @@ quando o metal afunda (conservação em ~1e-7 em Float32, 1e-8 em Float64).
 
 Resultado em 64³ (`gpu/earth.jl`, 100 s): oceano de magma por ~1,5 milhão de
 anos; atmosfera final de 234 bar de H₂O (~0,9 oceano atual) e 136 bar de CO₂;
-crosta primária média de 90 km. Ela é espessa (a crosta hadeana provavelmente
+crosta primária média de 90 km (37 km após o esgotamento da fonte, Etapa C). Ela é espessa (a crosta hadeana provavelmente
 foi reciclada por delaminação, ainda ausente). Sem clima, a temperatura de
 superfície ainda é a da célula do topo (200 km de espessura).
+
+## Etapa C — clima, oceano de água e ciclo carbonato-silicato
+
+`PhysicalPlanet.climate` (`Climate`, em `src/Climate.jl`) substitui a superfície
+fixa a 300 K por um balanço global (0D):
+
+- Sol jovem fraco (Gough 1981): 70% do fluxo atual na formação.
+- Atmosfera cinza de H₂O e CO₂, τ = ((κ_w m_w^0,38)² + (κ_c m_c^0,45)²)^½. Ela foi
+  calibrada para dar 288 K na Terra atual, um limite de estufa descontrolada de
+  ~290 W/m² e ~600 K sob 100 bar de CO₂ com o Sol jovem. É uma parametrização,
+  não transferência radiativa.
+- Vapor em equilíbrio com o oceano (Clausius–Clapeyron, umidade 0,77). Acima do
+  ponto crítico (647 K), toda a água fica na atmosfera.
+- Intemperismo de Walker et al. (1981), só com água líquida, implícito no
+  tempo. Os carbonatos voltam à atmosfera em ~1 bilhão de anos, mais rápido com
+  maior fluxo de calor.
+- O topo do interior perde calor pela camada-limite convectiva,
+  q = 0,089·k·ΔT·(ρgαΔT/κη)^⅓, o que domina num oceano de magma. Esse fluxo
+  entra em série com a resposta radiativa dOLR/dT, linearizada no passo
+  implícito: é estável mesmo com condutâncias enormes.
+- A extração de fundido esgota a fonte. Cada célula fornece até 20% de
+  componente basáltico (`fertility`), o que limita a crosta primária.
+
+Resultado em 64³ (`gpu/earth.jl`, 130 s):
+
+- o oceano de magma dura ~10 mil anos;
+- a superfície passa de ~830 K (atmosfera de vapor) a 339 K em 0,9 milhão de
+  anos, quando a água condensa num oceano global de 1,5 km;
+- o intemperismo prende ~134 bar de CO₂ como carbonatos;
+- de 80 milhões de anos até hoje, a superfície fica entre 280 e 290 K, com
+  água líquida e o CO₂ caindo à medida que o Sol aquece (termostato);
+- crosta primária média de 37 km.
+
+A célula de 200 km no topo encurta o oceano de magma em relação à literatura
+(~1 milhão de anos).

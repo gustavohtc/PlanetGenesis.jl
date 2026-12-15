@@ -239,7 +239,7 @@ end
     end
     # Closed planet: no surface loss, no heat sources, no segregation.
     closed = PhysicalPlanet(;
-        emissivity=0.0, isotopes=Isotope[], droplet_radius=0.0, diapir_radius=0.0
+        emissivity=0.0, climate=nothing, isotopes=Isotope[], droplet_radius=0.0, diapir_radius=0.0
     )
     c = physical_config(closed, 16)
     s = physical_state(closed, c)
@@ -253,7 +253,7 @@ end
     @test f.metal == s.metal
     @test run.time > 15 # the adaptive step grew
     # Radiogenic heat only: the energy gain is the integral of the sources.
-    hot = PhysicalPlanet(; emissivity=0.0, droplet_radius=0.0, diapir_radius=0.0)
+    hot = PhysicalPlanet(; emissivity=0.0, climate=nothing, droplet_radius=0.0, diapir_radius=0.0)
     run = device_run(cpu, s, c; eltype=Float64, physical=hot)
     e0 = energy(hot, c, device_fetch(run).state)
     for _ in 1:10
@@ -282,7 +282,7 @@ end
     @test (e0 - energy(cooling, c, device_fetch(run).state)) * q ≈ lost rtol = 1e-8
     @test lost > 0
     # Core formation: metal is conserved, moves inward and releases heat.
-    p = PhysicalPlanet(; emissivity=0.0, isotopes=Isotope[])
+    p = PhysicalPlanet(; emissivity=0.0, climate=nothing, isotopes=Isotope[])
     run = device_run(cpu, s, c; eltype=Float64, physical=p)
     e0 = energy(p, c, device_fetch(run).state)
     for _ in 1:20
@@ -317,9 +317,9 @@ end
     initial = budget(f.volatiles, f.state.mask)
     @test initial ≈ [x.initial for x in p.volatiles] .* sum(1 .- s.metal[s.mask]) * cell
     ocean = true
-    while run.time < 3e6
+    while run.time < 3e7
         device_step!(run)
-        ocean &= run.time < 1e4 ? device_fetch(run).volatiles.ocean_depth > 0 : true
+        ocean &= run.time < 1e3 ? device_fetch(run).volatiles.ocean_depth > 0 : true
     end
     f = device_fetch(run)
     v = f.volatiles
@@ -328,6 +328,8 @@ end
     @test budget(v, f.state.mask) ≈ initial rtol = 1e-8 # bisection tolerance per step
     @test all(>(0), v.atmosphere) # degassed
     @test v.crust_volume > 0
+    @test 150 < v.surface_temperature < 3000 # from the climate balance
+    @test v.ocean >= 0
     # The crust map integrates exactly to the extracted volume.
     nlat, nlon = size(v.crust)
     area = [
