@@ -2,6 +2,7 @@ module PlanetGenesis
 
 using CRC32c, Random, Serialization, TOML
 
+export device_run, device_step!, device_fetch
 export snapshot_name, snapshot_files, migrate_legacy, StorageError
 export save_checkpoint, load_checkpoint, TraceField, step_traced!
 export DecayChain, decay!, step_decaying!, heterogeneity, field_correlation
@@ -49,6 +50,7 @@ include("Melting.jl")
 include("TimeLevels.jl")
 include("Storage.jl")
 include("History.jl")
+include("Device.jl")
 
 "Advance one dimensionless step; thermal evolution precedes segregation."
 function step!(s::Union{PlanetState,VolumeState}, c::Config; backend=CPU())

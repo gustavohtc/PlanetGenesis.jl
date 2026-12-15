@@ -476,6 +476,7 @@ version = "0.1.0"
 weakdeps = ["KernelAbstractions", "Metal"]
 
     [deps.PlanetGenesis.extensions]
+    PlanetGenesisDeviceExt = "KernelAbstractions"
     PlanetGenesisMetalExt = ["Metal", "KernelAbstractions"]
 
 [[deps.PrecompileTools]]

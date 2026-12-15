@@ -39,3 +39,63 @@ include("case.jl")
     @test maximum(abs, s.metal .- z.metal) < 1e-8
     @test_throws ArgumentError simulate!(initialize(c), c; steps=1, backend=MetalBackend())
 end
+
+# Device-resident direct model: Float64 on the KernelAbstractions CPU backend
+# must match the host implementation; Float32 on Metal must stay close.
+@testset "Device-resident direct model" begin
+    c = Config(;
+        resolution=16,
+        thermal_diffusion=0.1,
+        boundary_cooling=0.1,
+        segregation=0.08,
+        latent_heat=0.3,
+        buoyancy=2,
+        mobility_floor=0.1,
+        compositional_buoyancy=4.0,
+    )
+    function chains(s)
+        p = TraceField(s; abundance=1e-3, metal_ratio=20.0)
+        d = TraceField(s; abundance=0.0, metal_ratio=20.0)
+        q = TraceField(s; abundance=1e-3, metal_ratio=0.01, solid_ratio=0.3)
+        e = TraceField(s; abundance=0.0, metal_ratio=0.01)
+        (DecayChain(p, d; half_life=40, heat=5.0), DecayChain(q, e; half_life=20, heat=2.0))
+    end
+    host_tracers(ch) = [ch[1].parent, ch[1].daughter, ch[2].parent, ch[2].daughter]
+    for (backend, F, tol) in
+        ((KernelAbstractions.CPU(), Float64, 1e-8), (MetalBackend(), Float32, 1e-3))
+        for reference in (false, true)
+            s = initialize_volume(c)
+            ch = chains(s)
+            r = conduction_reference(c)
+            t = initialize_volume(c)
+            run = device_run(backend, t, c, chains(t)...; eltype=F, reference)
+            for _ in 1:10
+                step_decaying!(s, c, ch...; reference=reference ? r : nothing)
+                device_step!(run)
+            end
+            f = device_fetch(run)
+            @test f.state.iteration == s.iteration == 10
+            @test maximum(abs, f.state.temperature - s.temperature) < tol
+            @test maximum(abs, f.state.metal - s.metal) < tol
+            for (a, b) in zip(f.tracers, host_tracers(ch))
+                @test maximum(abs, a.mass - b.mass) < tol * 1e-3
+            end
+            @test abs(sum(f.state.metal) / sum(s.metal) - 1) < (F == Float64 ? 1e-12 : 1e-6)
+            reference && @test maximum(abs, f.reference.temperature - r.temperature) < tol
+        end
+    end
+    # Limited advection: conservative, bounded, and a neutral tracer stays uniform.
+    s = initialize_volume(c)
+    n0 = TraceField(s)
+    neutral = DecayChain(n0, TraceField(s; abundance=0.0); half_life=1e30, heat=0.0)
+    run = device_run(KernelAbstractions.CPU(), s, c, neutral; eltype=Float64, advection=:limited)
+    for _ in 1:20
+        device_step!(run)
+    end
+    f = device_fetch(run)
+    @test abs(sum(f.state.metal) / sum(s.metal) - 1) < 1e-12
+    @test 0 <= minimum(f.state.metal[s.mask]) && maximum(f.state.metal) <= 1
+    @test maximum(abs, f.tracers[1].mass[s.mask] ./ 1e-6 .- 1) < 1e-8
+    @test f.state.metal != initialize_volume(c).metal
+    @test_throws ArgumentError device_run(KernelAbstractions.CPU(), s, c; advection=:weno)
+end
