@@ -10,8 +10,23 @@ export Rotation, initialize_rotation, rotating_interior, step_rotating!
 export InteriorModel, interior_fields, step_interior!
 export Heating, heating_step!, step_radiogenic!
 export conduction_reference, step_referenced!
-export pressure_projection, VolumeState, initialize_volume, Config, PlanetState, initialize, step!, simulate!, load_config,
-       save_snapshot, load_snapshot, diagnostics, liquid_fraction, hydrostatic_fields, thermal_content, step_with_balance!, convection_fluxes
+export pressure_projection,
+    VolumeState,
+    initialize_volume,
+    Config,
+    PlanetState,
+    initialize,
+    step!,
+    simulate!,
+    load_config,
+    save_snapshot,
+    load_snapshot,
+    diagnostics,
+    liquid_fraction,
+    hydrostatic_fields,
+    thermal_content,
+    step_with_balance!,
+    convection_fluxes
 
 include("State.jl")
 include("Volume.jl")
@@ -39,20 +54,27 @@ end
 function advance!(s::Union{PlanetState,VolumeState}, c::Config, backend=CPU())
     s isa PlanetState && !(backend isa CPU) && throw(ArgumentError("GPU requires a volume state"))
     loss = thermal_exchange!(s, c)
-    if c.buoyancy>0
-        flow=s isa VolumeState ? pressure_projection(s,c;backend).fluxes : convection_fluxes(s,c)
-        convect!(s,c,(),flow)
+    if c.buoyancy > 0
+        flow =
+            s isa VolumeState ? pressure_projection(s, c; backend).fluxes : convection_fluxes(s, c)
+        convect!(s, c, (), flow)
     end
     segregation_step!(s, c)
     s.iteration += 1
     return loss
 end
 
-function simulate!(s::Union{PlanetState,VolumeState}, c::Config; steps::Int=c.steps, callback=(s -> nothing), backend=CPU())
+function simulate!(
+    s::Union{PlanetState,VolumeState},
+    c::Config;
+    steps::Int=c.steps,
+    callback=(s -> nothing),
+    backend=CPU(),
+)
     steps >= 0 || throw(ArgumentError("steps must be nonnegative"))
     callback(s)
     for _ in 1:steps
-        step!(s, c;backend)
+        step!(s, c; backend)
         callback(s)
     end
     return s

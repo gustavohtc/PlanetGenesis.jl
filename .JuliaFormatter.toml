@@ -1,0 +1,11 @@
+# Formatação do projeto: execute
+#   julia -e 'using JuliaFormatter; format(".")'
+# num ambiente que tenha o JuliaFormatter 1.x instalado.
+style = "blue"
+margin = 100
+always_use_return = false
+import_to_using = false
+pipe_to_function_call = false
+short_to_long_function_def = false
+always_for_in = true
+whitespace_in_kwargs = false

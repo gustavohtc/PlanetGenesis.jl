@@ -28,7 +28,7 @@ function validate(c::Config)
         throw(ArgumentError("thermal coefficients must lie in [0, 0.25]"))
     0 <= c.segregation && 0 <= c.mixing && c.segregation + c.mixing <= 0.25 ||
         throw(ArgumentError("segregation + mixing must lie in [0, 0.25]"))
-    0 <= c.initial_noise <= min(c.metal_fraction, 1-c.metal_fraction) ||
+    0 <= c.initial_noise <= min(c.metal_fraction, 1 - c.metal_fraction) ||
         throw(ArgumentError("composition and noise would violate bounds"))
     c.solidus < c.liquidus || throw(ArgumentError("solidus < liquidus"))
     all(isfinite, (c.initial_temperature, c.exterior_temperature, c.solidus, c.liquidus)) ||
@@ -36,7 +36,8 @@ function validate(c::Config)
     return c
 end
 
-load_config(path::AbstractString) = validate(Config(; (Symbol(k)=>v for (k,v) in TOML.parsefile(path))...))
+load_config(path::AbstractString) =
+    validate(Config(; (Symbol(k) => v for (k, v) in TOML.parsefile(path))...))
 
 mutable struct PlanetState
     temperature::Matrix{Float64}
@@ -47,7 +48,7 @@ mutable struct PlanetState
     iteration::Int
 end
 
-@inline liquid_fraction(t, c::Config) = clamp((t-c.solidus)/(c.liquidus-c.solidus), 0.0, 1.0)
+@inline liquid_fraction(t, c::Config) = clamp((t - c.solidus) / (c.liquidus - c.solidus), 0.0, 1.0)
 
 function initialize(c::Config=Config())
     c.latent_heat == 0 || throw(ArgumentError("latent heat requires initialize_volume"))
@@ -55,23 +56,26 @@ function initialize(c::Config=Config())
     validate(c)
     n = c.resolution
     rng = MersenneTwister(c.seed)
-    radius = [hypot(2*(i-0.5)/n-1, 2*(j-0.5)/n-1) for i in 1:n, j in 1:n]
+    radius = [hypot(2 * (i - 0.5) / n - 1, 2 * (j - 0.5) / n - 1) for i in 1:n, j in 1:n]
     mask = BitMatrix(radius .<= 1)
     temperature = fill(c.exterior_temperature, n, n)
-    metal = zeros(n,n)
+    metal = zeros(n, n)
     for I in CartesianIndices(mask)
         if mask[I]
-            temperature[I] = c.initial_temperature + c.initial_noise*(2*rand(rng)-1)
-            metal[I] = c.metal_fraction + c.initial_noise*(2*rand(rng)-1)
+            temperature[I] = c.initial_temperature + c.initial_noise * (2 * rand(rng) - 1)
+            metal[I] = c.metal_fraction + c.initial_noise * (2 * rand(rng) - 1)
         end
     end
-    return PlanetState(temperature, metal, mask, radius, zeros(n,n), 0)
+    return PlanetState(temperature, metal, mask, radius, zeros(n, n), 0)
 end
 
 function diagnostics(s)
     n = count(s.mask)
-    return (iteration=s.iteration, metal_mass=sum(s.metal),
-            silicate_mass=n-sum(s.metal),
-            mean_temperature=sum(s.temperature[s.mask])/n,
-            mean_metal_radius=sum(s.metal .* s.radius)/max(sum(s.metal), eps(Float64)))
+    return (
+        iteration=s.iteration,
+        metal_mass=sum(s.metal),
+        silicate_mass=n - sum(s.metal),
+        mean_temperature=sum(s.temperature[s.mask]) / n,
+        mean_metal_radius=sum(s.metal .* s.radius) / max(sum(s.metal), eps(Float64)),
+    )
 end
