@@ -1,0 +1,13 @@
+# Synthetic sensitivity parameters. Solutes are mass fractions within each family.
+[metal]
+solidus = 0.43
+liquidus = 0.61
+slope = 0.36
+depression = 0.8
+solute = 0.05
+[silicate]
+solidus = 0.35
+liquidus = 0.65
+slope = 0.20
+depression = 2.0
+solute = 0.005

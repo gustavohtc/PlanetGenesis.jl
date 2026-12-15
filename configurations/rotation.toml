@@ -1,0 +1,3 @@
+# Angular speed in units sqrt(GM/R^3), drag time in inverse units.
+omega = 0.15
+drag_time = 0.5

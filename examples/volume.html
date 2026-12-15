@@ -1,0 +1,59 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>PlanetGenesis · Interior</title>
+<style>
+body{margin:4vw auto;background:#0b111e;color:#e4edf6;max-width:920px;padding:16px;font:16px system-ui}
+header,footer,section{display:flex;gap:16px;align-items:center;flex-wrap:wrap}
+header{justify-content:space-between}h1{font-size:22px}small{color:#91c9ce;letter-spacing:.12em}
+canvas{width:100%;display:block;touch-action:none;cursor:grab}article{flex:1;min-width:225px;text-align:center}
+label{flex:1;min-width:160px}input{width:100%;accent-color:#67ded6}
+select,button{font:inherit;color:inherit;background:#192739;border:1px solid #354963;border-radius:8px;padding:9px}
+aside{display:flex;gap:10px;align-items:center;margin:24px auto;max-width:430px}
+i{flex:1;height:9px;border-radius:5px}p{color:#adbbcf;font-size:14px}
+</style>
+<header><div><small>PLANETGENESIS / @N@³</small><h1>Interior planetário</h1></div>
+<select aria-label="Campo"><option>Temperatura</option><option>Fração metálica</option><option>Fração líquida</option></select></header>
+<section><article><canvas width="380" height="380" aria-label="Esfera com corte"></canvas>Esfera em corte</article>
+<article><canvas width="380" height="380" aria-label="Seção plana"></canvas>Seção transversal</article></section>
+<aside>0<i></i><span></span></aside>
+<footer><button>Reproduzir</button><label>Passo <output></output><input type="range" min="0"></label>
+<label>Posição do corte <output></output><input type="range" min="0"></label></footer>
+<p>Arraste a esfera para girar o plano de corte. Cores diagnósticas em escala fixa. Passos e temperatura adimensionais.</p>
+<script>
+const n=@N@,steps=@STEPS@,bytes=atob('@DATA@'),[a,b]=document.querySelectorAll('canvas'),[t,z]=document.querySelectorAll('input'),sel=document.querySelector('select'),btn=document.querySelector('button')
+t.max=steps.length-1;t.value=t.max;z.max=n-1;z.value=n/2|0
+let angle=.5,tilt=.3,timer
+const colors=['#151d46','#4143a0','#9c3173','#ee573a','#ffb82e','#fff6c2']
+document.querySelector('i').style.background='linear-gradient(90deg,'+colors.join(',')+')'
+const ramp=Array.from({length:255},(_,v)=>{let x=v/254*5,k=Math.min(4,Math.floor(x));return [1,3,5].map(i=>[k,k+1].map(j=>parseInt(colors[j].slice(i,i+2),16)).reduce((l,h)=>l+(h-l)*(x-k)))})
+function paint(){
+const off=(+t.value*3+sel.selectedIndex)*n**3,cut=(+z.value+.5)*2/n-1
+document.querySelector('span').textContent=sel.selectedIndex?'1':'@MAX@'
+document.querySelectorAll('output').forEach((o,i)=>o.value=i?cut.toFixed(2)+' R':steps[t.value])
+let ca=Math.cos(angle),sa=Math.sin(angle),ct=Math.cos(tilt),st=Math.sin(tilt)
+for(const cv of [a,b]){
+let ctx=cv.getContext('2d'),w=cv.width,img=ctx.createImageData(w,w)
+for(let j=0;j<w;j++)for(let i=0;i<w;i++){
+let x=(i-w/2)/(w*.45),y=(w/2-j)/(w*.45),r=1-x*x-y*y
+if(r<0)continue
+let front=Math.sqrt(r),h=cut
+if(cv===a){h=Math.min(front,(cut+sa*x-ca*st*y)/(ca*ct));if(h< -front)continue}
+else if(h*h>r)continue
+let u=ca*x+sa*(st*y+ct*h),v=ct*y-st*h,l=-sa*x+ca*(st*y+ct*h)
+if(cv===b){u=x;v=y;l=cut}
+function ix(x){return Math.min(n-1,Math.max(0,Math.floor((x+1)*n/2)))}
+let val=255
+for(let k=0;k<3&&val===255;k++){
+let f=1-k/n
+val=bytes.charCodeAt(off+ix(u*f)+n*(ix(v*f)+n*ix(l*f)))}
+if(val===255)continue
+let p=(j*w+i)*4,shade=cv===a&&h===front?.55+.4*front:1
+for(let d=0;d<3;d++)img.data[p+d]=ramp[val][d]*shade
+img.data[p+3]=255}
+ctx.putImageData(img,0,0)}}
+a.onpointerdown=e=>a.setPointerCapture(e.pointerId)
+a.onpointermove=e=>{if(a.hasPointerCapture(e.pointerId)){angle=Math.max(-1.4,Math.min(1.4,angle+e.movementX*.01));tilt=Math.max(-1.4,Math.min(1.4,tilt-e.movementY*.01));paint()}}
+t.oninput=z.oninput=sel.onchange=paint
+btn.onclick=()=>{if(timer){clearInterval(timer);timer=null;btn.textContent='Reproduzir';return}
+btn.textContent='Pausar';timer=setInterval(()=>{t.value=(+t.value+1)%steps.length;paint()},550)}
+paint()
+</script></html>

@@ -1,0 +1,8 @@
+#!/bin/sh
+# Keep artifacts and the temporary test directory in the project.
+set -eu
+cd "$(dirname "$0")/.."
+mkdir -p simulations/depot simulations/tmp
+export JULIA_DEPOT_PATH="$PWD/simulations/depot:${JULIA_DEPOT_PATH:-$HOME/.julia:}"
+export TMPDIR="$PWD/simulations/tmp"
+exec julia --startup-file=no --project=gpu "$@"

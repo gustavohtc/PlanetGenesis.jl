@@ -1,0 +1,52 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>PlanetGenesis · Fusão</title>
+<style>
+*{box-sizing:border-box}body{background:#0a1220;color:#eef3fc;font:16px system-ui;max-width:1040px;margin:3vw auto;padding:20px}
+small,a{color:#7ce0cc}h1{margin:10px 0;font-size:clamp(24px,4vw,38px)}p{color:#c5d3e6;line-height:1.5}
+section{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;text-align:center;margin:24px 0}
+article{background:#121f32;border-radius:12px;padding:12px 6px}strong{font-size:22px;font-weight:550;display:block;font-variant-numeric:tabular-nums}
+canvas{display:block;width:100%;margin:14px 0;image-rendering:pixelated}
+nav,aside{display:flex;gap:12px;align-items:center;flex-wrap:wrap}input{flex:1;min-width:120px;accent-color:#74d9c9}
+button{color:inherit;font:inherit;padding:9px;background:#21364f;border:1px solid #607998;border-radius:8px}
+aside{max-width:490px;margin:auto}i{height:9px;flex:1;background:linear-gradient(90deg,#354d83,#29b8ba,#ffe399)}
+@media(max-width:750px){section{grid-template-columns:repeat(2,1fr)}}
+</style>
+<small>PLANETGENESIS · @N@³ · SEMENTE 42</small>
+<h1>Quanto do planeta continua líquido?</h1>
+<p>Cortes próximos ao equador. O controle usa uma curva de fusão comum. Na segunda esfera, metal e silicato têm curvas próprias que variam com a pressão e a composição.</p>
+<nav><button>Reproduzir</button><label for="time">Passo <output></output></label><input id="time" type="range" min="0"></nav>
+<section>
+<article>Controle<canvas aria-label="Fração líquida no controle"></canvas><strong></strong></article>
+<article>Mistura atual<canvas aria-label="Fração líquida da mistura"></canvas><strong></strong></article>
+<article>Metal<canvas aria-label="Fração do metal que está líquida"></canvas><strong></strong></article>
+<article>Silicato<canvas aria-label="Fração do silicato que está líquida"></canvas><strong></strong></article>
+</section>
+<aside>0% · sólido<i></i>100% · líquido</aside>
+<p>Os percentuais usam a massa em toda a esfera. Os dois últimos indicam quanto de cada material está líquido. Uma célula com pouco metal pode ter todo esse metal fundido.</p>
+<p id="difference"></p><a href="planeta.html">Girar a esfera e mover o corte</a>
+<script>
+const n=@N@,steps=@STEPS@,data=atob('@DATA@'),stats=@STATS@
+const q=s=>document.querySelector(s),t=q('input'),btn=q('button')
+t.max=steps.length-1;t.value=t.max
+const fmt=x=>(100*x).toFixed(2).replace('.',',')
+const stops=[[53,77,131],[41,184,186],[255,227,153]]
+function draw(){
+q('output').value=steps[t.value]
+document.querySelectorAll('canvas').forEach((el,k)=>{
+el.width=el.height=n
+const pos=t.value*4+k,ctx=el.getContext('2d'),im=ctx.createImageData(n,n)
+for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+const v=data.charCodeAt(pos*n*n+j*n+i)
+if(v===255)continue
+const x=v/127,l=Math.min(1,Math.floor(x)),p=4*((n-1-j)*n+i)
+for(let a=0;a<3;a++)im.data[p+a]=stops[l][a]*(1-x+l)+stops[l+1][a]*(x-l)
+im.data[p+3]=255}
+ctx.putImageData(im,0,0)
+document.querySelectorAll('strong')[k].textContent=fmt(stats[pos])+'%'})
+q('#difference').textContent='Diferença da mistura em relação ao controle em pontos percentuais: '+fmt(stats[t.value*4+1]-stats[t.value*4])
+}
+let timer
+function stop(){clearInterval(timer);timer=null;btn.textContent='Reproduzir'}
+btn.onclick=()=>{if(timer){stop();return}if(+t.value===+t.max)t.value=0;draw();btn.textContent='Pausar';timer=setInterval(()=>{t.value++;draw();if(+t.value===+t.max)stop()},650)}
+t.oninput=()=>{stop();draw()};draw()
+</script></html>

@@ -1,0 +1,48 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>PlanetGenesis · Experimentos</title>
+<style>
+body{background:#0c1320;color:#e4effb;font:16px system-ui;margin:4vw auto;max-width:1060px;padding:16px}
+small,a{color:#83ddd2}h1{font-size:clamp(24px,4vw,38px);font-weight:550;margin:12px 0}p{color:#b7c5d9;line-height:1.6;max-width:76ch}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(245px,100%),1fr));gap:22px;text-align:center;margin:24px 0}
+canvas{display:block;width:100%;image-rendering:pixelated;margin-bottom:14px}
+nav,header,aside{display:flex;align-items:center;gap:14px;flex-wrap:wrap}header{justify-content:space-between}
+aside{max-width:420px;margin:32px auto}i{height:10px;flex:1;border-radius:8px;background:linear-gradient(90deg,#151d46,#4143a0,#9c3173,#ee573a,#ffb82e,#fff6c2)}
+button,select{background:#1d3047;color:inherit;border:1px solid #445975;border-radius:9px;padding:10px;font:inherit}
+input{flex:1;min-width:140px;accent-color:#83ddd2}footer{border-top:1px solid #354963;padding-top:24px;margin-top:32px}
+a{display:inline-block;margin:0 20px 12px 0;text-underline-offset:4px}
+</style>
+<small>PLANETGENESIS / 64³ &nbsp; · &nbsp; SEMENTE 42</small>
+<header><h1>O resfriamento por dentro</h1><select aria-label="Campo"><option>Temperatura</option><option>Fração metálica</option><option>Fração líquida</option></select></header>
+<p>Cortes próximos ao equador. Compare o cálculo direto com a correção que desconta o resfriamento da malha. O terceiro caso usa a mesma correção e começa sem ruído.</p>
+<section><div><canvas aria-label="Modelo direto"></canvas>Direto · com ruído</div>
+<div><canvas aria-label="Correção com ruído"></canvas>Referência · com ruído</div>
+<div><canvas aria-label="Controle homogêneo"></canvas>Referência · sem ruído</div></section>
+<aside>0<i></i><span>1,02</span></aside>
+<nav><button>Reproduzir</button><label for="step">Passo <output></output></label><input id="step" type="range" min="0" value="12"></nav>
+<footer><a href="calor.html">Efeito do calor radioativo</a><a href="reference64/seed_42_noise_0.02/planeta.html">Explorar a esfera em 3D</a>
+<a href="reference64/seed_42_noise_0.02/correntes.html">Ver correntes</a>
+<a href="reference_traces/tracadores.html">Traçadores com referência</a>
+<a href="traces64/tracadores.html">Traçadores do modelo direto</a>
+<p>As cores representam campos adimensionais. O contorno em degraus resulta da resolução espacial. O tempo ainda não está calibrado em anos.</p></footer>
+<script>
+const data=atob('@BYTES@'),steps=@STEPS@,n=@N@,q=s=>document.querySelector(s),t=q('input'),f=q('select'),btn=q('button')
+t.max=steps.length-1
+const stops=['151d46','4143a0','9c3173','ee573a','ffb82e','fff6c2'].map(h=>h.match(/../g).map(x=>parseInt(x,16)))
+function draw(){
+q('output').value=steps[t.value]
+q('span').textContent=f.selectedIndex?'1':'1,02'
+document.querySelectorAll('canvas').forEach((el,k)=>{
+el.width=el.height=n
+let ctx=el.getContext('2d'),img=ctx.createImageData(n,n)
+for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+let v=data.charCodeAt((t.value*9+k*3+f.selectedIndex)*n*n+j*n+i)
+if(v===255)continue
+let p=((n-1-j)*n+i)*4,h=5*v/254,l=Math.min(Math.floor(h),4)
+for(let a=0;a<3;a++)img.data[p+a]=stops[l][a]*(1-h+l)+stops[l+1][a]*(h-l)
+img.data[p+3]=255}
+ctx.putImageData(img,0,0)})}
+let timer
+btn.onclick=()=>{if(timer){clearInterval(timer);timer=null;btn.textContent='Reproduzir';return}
+btn.textContent='Pausar';timer=setInterval(()=>{t.value=(+t.value+1)%steps.length;draw()},450)}
+t.oninput=f.onchange=draw;draw()
+</script></html>

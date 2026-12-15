@@ -1,0 +1,5 @@
+/simulations/
+/examples/Manifest.toml
+/examples/Project.toml
+*.mp4
+.DS_Store

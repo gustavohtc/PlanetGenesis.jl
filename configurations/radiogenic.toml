@@ -1,0 +1,3 @@
+# Effective dimensionless source per unit of silicate, for sensitivity tests only.
+initial_power = 0.0001
+half_life = 1200.0

@@ -1,0 +1,17 @@
+resolution = 64
+seed = 42
+steps = 1200
+snapshot_interval = 60
+initial_temperature = 1.0
+exterior_temperature = 0.05
+thermal_diffusion = 0.12
+boundary_cooling = 0.12
+metal_fraction = 0.30
+initial_noise = 0.0
+solidus = 0.35
+liquidus = 0.65
+segregation = 0.08
+mixing = 0.01
+buoyancy = 2.0
+latent_heat = 0.3
+mobility_floor = 0.1

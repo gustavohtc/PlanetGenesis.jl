@@ -1,0 +1,54 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<title>PlanetGenesis · CPU e Metal</title>
+<style>
+*{box-sizing:border-box}body{max-width:1024px;margin:3vw auto;background:#0c1421;color:#e8eff9;font:16px system-ui;padding:20px}small,a{color:#80dacd}h1{margin:8px 0 18px;font-size:clamp(25px,4vw,40px)}h2{font-size:19px}p{color:#b5c6dc;line-height:1.5}
+section{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(225px,100%),1fr));text-align:center;gap:16px;margin:20px 0}
+article{background:#132138;padding:15px;border-radius:12px}canvas{display:block;width:100%;margin:16px auto;image-rendering:pixelated}
+header,nav,aside{display:flex;align-items:center;gap:12px;flex-wrap:wrap}nav{margin-top:28px}
+input{flex:1;min-width:130px;accent-color:#70d9c9}button,select{padding:10px;background:#1d3047;color:inherit;border:1px solid #476181;border-radius:8px;font:inherit}
+aside{font-size:14px}i{flex:1;height:9px;border-radius:6px;background:linear-gradient(90deg,#2f4784,#b43a73,#ffe479)}
+article:last-child i{background:linear-gradient(90deg,#172944,#2cc8b1,#fafc9d)}
+.row{display:grid;grid-template-columns:110px 1fr 80px;gap:12px;align-items:center;margin:10px 0;font-variant-numeric:tabular-nums}
+.row b{height:16px;background:#809fef;border-radius:3px}.row:last-of-type b{background:#5ad2bc}
+strong{color:#80dacd}output{font-variant-numeric:tabular-nums}
+</style>
+<small>PLANETGENESIS / @N@³ · SIMULAÇÃO COM FUSÃO</small>
+<h1>O mesmo planeta em dois modos de execução</h1>
+<h2 id="speed"></h2>
+<div class="row">CPU<b></b><output></output></div>
+<div class="row">CPU + Metal<b></b><output></output></div>
+<p>Tempo do ciclo completo com gravação dos estados, sem renderização. A GPU acelera a projeção de pressão. As demais etapas usam a CPU.</p>
+<nav><select aria-label="Campo"><option>Temperatura</option><option>Metal</option><option>Fração líquida</option></select><button>Reproduzir</button><label for="t">Passo <output id="step"></output></label><input id="t" type="range" min="0"></nav>
+<section><article>CPU<canvas aria-label="Corte CPU"></canvas><aside>0<i></i><span></span></aside></article>
+<article>CPU + Metal<canvas aria-label="Corte híbrido"></canvas><aside>0<i></i><span></span></aside></article>
+<article>Diferença absoluta<canvas aria-label="Erro absoluto"></canvas><aside>0<i></i>10⁻¹⁰</aside></article></section>
+<p>Maior diferença no volume neste passo <strong></strong>. Os cortes mostram o plano próximo ao equador. A escala da diferença é ampliada e satura em 10⁻¹⁰.</p>
+<a href="planeta.html">Explorar o volume calculado com Metal</a>
+<script>
+const n=@N@,steps=@STEPS@,data=atob('@DATA@'),errors=@ERRORS@,times=[@CPU@,@METAL@]
+const q=s=>document.querySelector(s),all=s=>document.querySelectorAll(s),t=q('#t'),f=q('select'),btn=q('button')
+const fmt=x=>x.toFixed(2).replace('.',',')
+q('#speed').textContent=steps.at(-1)+' passos · aceleração de '+fmt(times[0]/times[1])+'×'
+all('.row').forEach((r,i)=>{r.querySelector('output').value=fmt(times[i])+' s';r.querySelector('b').style.width=100*times[i]/Math.max(...times)+'%'})
+t.max=steps.length-1;t.value=t.max
+const palettes=[[[47,71,132],[180,58,115],[255,228,121]],[[23,41,68],[44,200,177],[250,252,157]]]
+function draw(){
+ const index=t.value*3+f.selectedIndex
+ q('#step').value=steps[t.value]
+ q('strong').textContent=errors[index].toExponential(3).replace('.',',')
+ all('span').forEach(el=>el.textContent=f.selectedIndex?'1':'1,04')
+ all('canvas').forEach((el,k)=>{
+ el.width=el.height=n
+ const ctx=el.getContext('2d'),im=ctx.createImageData(n,n),pal=palettes[+(k===2)]
+ for(let j=0;j<n;j++)for(let i=0;i<n;i++){
+ const v=data.charCodeAt((index*3+k)*n*n+j*n+i)
+ if(v===255)continue
+ const x=v/127,l=Math.min(1,Math.floor(x)),p=4*((n-1-j)*n+i)
+ for(let a=0;a<3;a++)im.data[p+a]=pal[l][a]*(1-x+l)+pal[l+1][a]*(x-l)
+ im.data[p+3]=255}
+ ctx.putImageData(im,0,0)})}
+let timer
+function stop(){clearInterval(timer);timer=null;btn.textContent='Reproduzir'}
+btn.onclick=()=>{if(timer){stop();return}if(+t.value===+t.max)t.value=0;draw();btn.textContent='Pausar';timer=setInterval(()=>{t.value++;draw();if(+t.value===+t.max)stop()},650)}
+t.oninput=()=>{stop();draw()};f.onchange=draw;draw()
+</script></html>
