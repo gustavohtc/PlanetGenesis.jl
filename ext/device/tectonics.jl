@@ -28,6 +28,7 @@ mutable struct TectonicState{A,C}
     speed::Float64 # rms surface speed, m/yr
     delaminated::Float64 # m³ of crust returned to the mantle (subducted and delaminated)
     felsic::Matrix{Float64} # m of continental crust (part of the crust map)
+    stranded::Float64 # m³ left above max_crust by the last collapse (no room in reach)
 end
 
 function tectonic_state(backend, n, ::Type{F}) where {F}
@@ -47,6 +48,7 @@ function tectonic_state(backend, n, ::Type{F}) where {F}
         0.0,
         0.0,
         zeros(2n, 4n),
+        0.0,
     )
 end
 
@@ -356,6 +358,7 @@ function surface_tectonics!(run, dt)
     d = PG.differentiate(b.h, b.felsic, surf, dt)
     c = PG.collapse(d.h, d.felsic, surf, area)
     h, felsic = c.h, c.felsic
+    t.stranded = c.stranded
     sunk = sum(d.sunk .* area) + sum(b.sunk .* area)
     t.delaminated += sunk
     if sunk > 0

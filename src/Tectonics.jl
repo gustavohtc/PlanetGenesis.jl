@@ -119,8 +119,9 @@ end
 """
 Denudation for `dt` years: land loses height above sea level over
 `denudation_time` (with isostatic rebound, a thickness (z - level)/f lowers
-it by z - level). The debris is spread as felsic sediment over the seafloor
-(`wet`), where subduction can carry it down. Volumes are conserved.
+it by z - level). The debris is spread as an even layer of sediment over the
+seafloor (`wet`), where subduction can carry it down. The sediment keeps the
+mix of its sources: the felsic volume is conserved as well as the total.
 """
 function denude(h, felsic, z, level, wet, s::Surface, dt, area)
     f = 1 - s.felsic_density / s.mantle_density
@@ -131,9 +132,10 @@ function denude(h, felsic, z, level, wet, s::Surface, dt, area)
     seafloor = sum(area[wet])
     (volume == 0 || seafloor == 0) && return (; h, felsic)
     layer = volume / seafloor
+    felsic_layer = sum(share .* removed .* area) / seafloor
     h = h .- removed .+ ifelse.(wet, layer, 0.0)
-    felsic = felsic .- share .* removed .+ ifelse.(wet, layer, 0.0)
-    (; h, felsic=min.(felsic, h))
+    felsic = felsic .- share .* removed .+ ifelse.(wet, felsic_layer, 0.0)
+    (; h, felsic)
 end
 
 """
@@ -278,8 +280,9 @@ Gravitational collapse: crust thicker than `max_crust` (in practice the
 felsic crust, which does not founder) spreads out of each plateau at the
 limit into the nearest ground with room, ring by ring around the plateau.
 Volumes are conserved; felsic crust moves with its share of the column.
-Returns the new total and felsic maps. `s.collapse_method` picks the
-algorithm (:relax or :sweep).
+Returns the new total and felsic maps and `stranded`, the volume (m³) still
+above the limit because no ground in reach had room (or, for :relax, the
+passes ran out). `s.collapse_method` picks the algorithm (:relax or :sweep).
 """
 function collapse(h, felsic, s::Surface, area)
     s.collapse_method === :sweep && return collapse_sweep(h, felsic, s, area)
@@ -317,7 +320,7 @@ function collapse_relax(h, felsic, s::Surface, area; passes=2000)
         end
         moved || break
     end
-    (; h, felsic)
+    (; h, felsic, stranded=sum(max.(h .- limit, 0.0) .* area))
 end
 
 function collapse_sweep(h, felsic, s::Surface, area)
@@ -332,11 +335,13 @@ function collapse_sweep(h, felsic, s::Surface, area)
     end
     mark = zeros(Int, nlat, nlon) # plateau that last visited each pixel
     id = 0
+    stranded = 0.0 # m³ above the limit with nowhere to go
+    settled = falses(nlat, nlon) # plateaus left above the limit: done
     plateau = Tuple{Int,Int}[]
     ring = Tuple{Int,Int}[]
     next = Tuple{Int,Int}[]
     for j0 in 1:nlat, k0 in 1:nlon
-        h[j0, k0] <= limit * (1 + 1e-9) && continue
+        (settled[j0, k0] || h[j0, k0] <= limit * (1 + 1e-9)) && continue
         id += 1
         # The plateau: every pixel at the limit connected to this one.
         empty!(plateau)
@@ -356,7 +361,7 @@ function collapse_sweep(h, felsic, s::Surface, area)
                 h[j, k] = limit
             end
             for (a, b) in neighbours(j, k)
-                (mark[a, b] == id || !full(a, b)) && continue
+                (mark[a, b] == id || settled[a, b] || !full(a, b)) && continue
                 mark[a, b] = id
                 push!(plateau, (a, b))
             end
@@ -368,23 +373,35 @@ function collapse_sweep(h, felsic, s::Surface, area)
         end
         share = excess > 0 ? fel / excess : 0.0
         while excess > 0 && !isempty(ring)
-            room = sum((limit - h[a, b]) * area[a, b] for (a, b) in ring)
-            fill = min(excess / room, 1.0)
+            # Ground already at or above the limit (another plateau) has no room.
+            room = sum(max(limit - h[a, b], 0.0) * area[a, b] for (a, b) in ring)
+            fill = room > 0 ? min(excess / room, 1.0) : 1.0
             for (a, b) in ring
-                added = (limit - h[a, b]) * fill
+                added = max(limit - h[a, b], 0.0) * fill
                 h[a, b] += added
                 felsic[a, b] += share * added
             end
             excess -= fill * room
-            fill < 1 && break
+            excess <= 0 && break
             empty!(next)
             for (j, k) in ring, (a, b) in neighbours(j, k)
                 mark[a, b] == id || (mark[a, b] = id; push!(next, (a, b)))
             end
             ring, next = next, ring
         end
+        # No room left anywhere reachable (the whole map at the limit): the
+        # excess stays on the plateau as an even layer, and is reported.
+        if excess > 0
+            spread = sum(area[j, k] for (j, k) in plateau)
+            for (j, k) in plateau
+                h[j, k] += excess / spread
+                felsic[j, k] += share * excess / spread
+                settled[j, k] = true
+            end
+            stranded += excess
+        end
     end
-    (; h, felsic)
+    (; h, felsic, stranded)
 end
 
 """

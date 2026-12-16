@@ -38,7 +38,16 @@ const COLUMNS = [
     "years",
     "steps",
     "dt",
+    "candidate_dt",
+    "truncated",
     "limiter",
+    "steps_temperature",
+    "steps_metal",
+    "steps_flow",
+    "steps_growth",
+    "steps_dt_max",
+    "steps_dt_min",
+    "steps_truncated",
     "heat_flow_TW",
     "mean_T",
     "cmb_T",
@@ -48,6 +57,7 @@ const COLUMNS = [
     "crust_mean_km",
     "crust_max_km",
     "crust_volume_km3",
+    "collapse_stranded_km3",
     "land_fraction",
     "highest_km",
     "deepest_km",
@@ -121,13 +131,20 @@ function compare_case(
     dt = 0.0
     flow = 0.0
     limiter = ""
+    truncated = false
+    LIMITERS = (:temperature, :metal, :flow, :growth, :dt_max, :dt_min, :truncated)
     rows = NamedTuple[]
     previous = (0.0, 0.0) # age and wall time of the last output
     for age in ages
+        # What bounded each step of this interval: the process that set the
+        # next step, or the cut that landed it on the requested age.
+        counts = Dict(k => 0 for k in LIMITERS)
         while run.time < age * (1 - 1e-9)
             r = device_step!(run; limit=age - run.time)
             steps += 1
-            dt, flow, limiter = r.dt, r.heat_flow, string(r.limiter)
+            dt, flow, truncated = r.dt, r.heat_flow, r.truncated
+            truncated || (limiter = string(r.limiter))
+            counts[truncated ? :truncated : r.limiter] += 1
             isnothing(dev) || (device_peak = max(device_peak, dev.currentAllocatedSize))
         end
         wall = (time_ns() - started) / 1e9
@@ -151,8 +168,17 @@ function compare_case(
                 age,
                 years=f.time,
                 steps,
-                dt,
-                limiter,
+                dt, # the last step, cut short if `truncated`
+                candidate_dt=run.dt, # adaptive step the run goes on with
+                truncated,
+                limiter, # of the last step that was not cut short
+                steps_temperature=counts[:temperature],
+                steps_metal=counts[:metal],
+                steps_flow=counts[:flow],
+                steps_growth=counts[:growth],
+                steps_dt_max=counts[:dt_max],
+                steps_dt_min=counts[:dt_min],
+                steps_truncated=counts[:truncated],
                 heat_flow_TW=flow / 1e12,
                 mean_T=d.mean_temperature,
                 cmb_T=d.cmb_temperature,
@@ -162,6 +188,7 @@ function compare_case(
                 crust_mean_km=sum(v.crust .* area) / sum(area) / 1e3,
                 crust_max_km=maximum(v.crust) / 1e3,
                 crust_volume_km3=sum(v.crust .* area) / 1e9,
+                collapse_stranded_km3=sf.stranded / 1e9,
                 land_fraction=sf.land,
                 highest_km=maximum(relief) / 1e3,
                 deepest_km=minimum(relief) / 1e3,

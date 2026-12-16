@@ -988,6 +988,7 @@ function PG.device_fetch(run::DeviceRun)
             speed=t.speed,
             delaminated=t.delaminated,
             felsic=copy(t.felsic),
+            stranded=t.stranded,
         )
     end
     (; state=s, tracers, reference, time=run.time, volatiles, surface)
