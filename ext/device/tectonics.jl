@@ -26,7 +26,7 @@ mutable struct TectonicState{A,C}
     level::Float64 # sea level, m
     land::Float64 # land area fraction
     speed::Float64 # rms surface speed, m/yr
-    delaminated::Float64 # m³ of crust returned to the mantle
+    delaminated::Float64 # m³ of crust returned to the mantle (subducted and delaminated)
     felsic::Matrix{Float64} # m of continental crust (part of the crust map)
 end
 
@@ -298,6 +298,36 @@ function convect_physical!(run)
     nothing
 end
 
+# Silicate in the shallow mantle (radius ≥ rmin, in cells from the centre).
+@kernel function shallow_silicate!(W, metal, mask, rmin, n)
+    I = @index(Global, Cartesian)
+    F = eltype(W)
+    i, j, k = Tuple(I)
+    h = F(n + 1) / 2
+    r = sqrt((i - h)^2 + (j - h)^2 + (k - h)^2)
+    @inbounds W[I] = mask[I] != 0x00 && r >= rmin ? one(F) - metal[I] : zero(F)
+end
+
+"Return `mass` kg of water to the shallow mantle (down to `depth` m)."
+function regas!(run, mass, depth)
+    v, s, n = run.phys.vol, run.s, run.n
+    p = run.physics.planet
+    w = species(p, "H2O")
+    (isnothing(w) || mass <= 0) && return 0.0
+    F = float_type(run)
+    dx = 2p.radius / n
+    rmin = (p.radius - depth) / dx # cells from the centre
+    launch(run, shallow_silicate!, run.tmp, s.metal, run.mask, F(rmin), n)
+    total = Float64(sum(run.tmp))
+    total > 0 || return 0.0
+    mass = min(mass, v.atmosphere[w])
+    cell_mass = p.silicate_density * dx^3
+    v.conc[w] .+= F(mass / (total * cell_mass)) .* run.tmp
+    v.atmosphere[w] -= mass
+    v.regassed += mass
+    mass
+end
+
 "Carry, erode and float the crust map; place the ocean."
 function surface_tectonics!(run, dt)
     convection_on(run) || return nothing
@@ -319,10 +349,14 @@ function surface_tectonics!(run, dt)
     t.speed = sqrt(sum((ve .^ 2 .+ vn .^ 2) .* area) / sum(area))
     h = PG.advect_crust(h, ve, vn, dt, R, area)
     felsic = min.(PG.advect_crust(t.felsic, ve, vn, dt, R, area), h)
-    d = PG.differentiate(h, felsic, surf, dt)
+    div = PG.map_divergence(ve, vn, R)
+    # Seafloor from the last step: its sediment subducts with the plate.
+    wet = isempty(t.elevation) ? falses(size(h)) : t.elevation .< t.level
+    b = PG.subduct(h, felsic, div, surf, dt; wet)
+    d = PG.differentiate(b.h, b.felsic, surf, dt)
     c = PG.collapse(d.h, d.felsic, surf, area)
     h, felsic = c.h, c.felsic
-    sunk = sum(d.sunk .* area)
+    sunk = sum(d.sunk .* area) + sum(b.sunk .* area)
     t.delaminated += sunk
     if sunk > 0
         # The foundered crust re-fertilizes the shallow mantle it mixes into.
@@ -348,5 +382,11 @@ function surface_tectonics!(run, dt)
     t.elevation = z
     t.level = level
     t.land = sum(area[z .> level]) / sum(area)
+    # Subducting seafloor returns water to the shallow mantle.
+    if v.ocean > 0
+        rate = PG.regassing_rate(div, z .< level, surf, area)
+        depth = p.density_crossover / (p.silicate_density * PG.surface_gravity(p))
+        regas!(run, min(rate * dt, v.ocean), depth)
+    end
     nothing
 end

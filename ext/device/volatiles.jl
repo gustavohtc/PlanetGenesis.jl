@@ -26,6 +26,7 @@ mutable struct Volatiles{A,C}
     conductance::Float64 # W/m²/K, interior to surface (area mean)
     top_temperature::Float64 # K, conductance-weighted top cells
     escaped::Float64 # kg of water lost to space (its hydrogen), cumulative
+    regassed::Float64 # kg of water returned to the mantle by subduction, cumulative
 end
 
 function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, weight, ::Type{F}) where {F}
@@ -57,6 +58,7 @@ function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, weight, ::Type{
         0.0,
         0.0,
         p.surface_temperature,
+        0.0,
         0.0,
     )
 end

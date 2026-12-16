@@ -974,6 +974,7 @@ function PG.device_fetch(run::DeviceRun)
             ocean=v.ocean,
             weathered=v.weathered,
             escaped=v.escaped,
+            regassed=v.regassed,
         )
     end
     surface = if isnothing(run.phys) || isnothing(run.phys.flow)

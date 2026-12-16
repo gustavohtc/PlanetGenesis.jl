@@ -68,7 +68,7 @@ function run_earth(dir; resolution=64, snapshots=40, seed=42, backend=MetalBacke
     steps = 0
     mkpath(joinpath(dir, "surface"))
     open(joinpath(dir, "metrics.csv"), "w") do io
-        header = "step,years,dt,heat_flow_TW,heat_pipe_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,magma_ocean_depth,H2O_bar,CO2_bar,N2_bar,crust_mean_km,crust_max_km,climate_T,ocean_km,carbonates_bar,land_fraction,highest_km,deepest_km,plate_speed_cm_yr,delaminated_km,escaped_ocean_km,wall_seconds"
+        header = "step,years,dt,heat_flow_TW,heat_pipe_TW,mean_T,center_T,cmb_T,surface_T,mantle_melt,core_radius,liquid_core,inner_core_radius,metal_radius,mantle_metal,magma_ocean_depth,H2O_bar,CO2_bar,N2_bar,crust_mean_km,crust_max_km,climate_T,ocean_km,carbonates_bar,land_fraction,highest_km,deepest_km,plate_speed_cm_yr,delaminated_km,escaped_ocean_km,regassed_ocean_km,wall_seconds"
         println(io, header)
         flow = pipe = dt = 0.0
         for (k, target) in enumerate(times)
@@ -115,6 +115,7 @@ function run_earth(dir; resolution=64, snapshots=40, seed=42, backend=MetalBacke
             ocean = v.ocean / 1000 / (4π * p.radius^2) / 1e3 # km of liquid water
             carbonates = surface_pressure(p, v.crust_store[2]) / 1e5
             escaped = v.escaped / 1000 / sum(area) / 1e3 # km of global water layer
+            regassed = v.regassed / 1000 / sum(area) / 1e3
             row = (
                 steps,
                 f.time,
@@ -130,6 +131,7 @@ function run_earth(dir; resolution=64, snapshots=40, seed=42, backend=MetalBacke
                 carbonates,
                 tect...,
                 escaped,
+                regassed,
                 wall,
             )
             println(io, join(row, ','))

@@ -20,6 +20,15 @@ Base.@kwdef struct Surface
     felsic_density::Float64 = 2700.0
     rework_thickness::Float64 = 4.0e4 # m
     rework_rate::Float64 = 5.0e-9 # 1/yr, of the mafic crust above that thickness
+    # Regassing: seafloor consumed at convergent zones carries its hydrated
+    # crust down (altered basalt and serpentinite); part of the water survives
+    # slab dehydration and returns to the mantle.
+    hydrated_depth::Float64 = 7.0e3 # m of crust that reacts with seawater
+    hydration::Float64 = 0.02 # mass fraction of bound water in it
+    retention::Float64 = 0.25 # fraction carried past the arc into the mantle
+    # Subduction: dense mafic crust is consumed where the flow converges
+    # instead of piling up; the slab's melts add felsic arc crust.
+    arc_fraction::Float64 = 0.15 # of the subducted mafic volume
 end
 
 pixel_latitude(j, nlat) = -π / 2 + (j - 0.5) * π / nlat
@@ -77,6 +86,37 @@ function map_divergence(ve, vn, R)
         d[j, k] = ((east - west) * filter + up - down) / area
     end
     d
+end
+
+"""
+Subduction for `dt` years: where the surface flow converges (∇·v < 0) the
+mafic crust sinks instead of thickening, undoing the advective thickening of
+its share; `arc_fraction` of it returns as felsic arc crust. Buoyant felsic
+crust keeps piling up into mountain belts on land, but below sea level (`wet`)
+it is eroded sediment riding on the plate and goes down with it. Returns the
+new maps and the sunk thickness (m).
+"""
+function subduct(h, felsic, div, s::Surface, dt; wet=falses(size(h)))
+    keep = exp.(min.(div, 0.0) .* dt)
+    mafic = max.(h .- felsic, 0.0)
+    consumed = mafic .* (1 .- keep)
+    sediment = ifelse.(wet, felsic .* (1 .- keep), 0.0)
+    arc = s.arc_fraction .* consumed
+    felsic = felsic .- sediment .+ arc
+    consumed = consumed .+ sediment
+    h = h .- consumed .+ arc
+    (; h, felsic, sunk=consumed .- arc)
+end
+
+"""
+Water (kg/yr) carried into the mantle by subducting seafloor: the area
+consumed where the surface flow converges (∇·v < 0) under the ocean, times
+its hydrated crust. Convergence on land carries none, so the ocean regulates
+itself through the land it leaves exposed.
+"""
+function regassing_rate(div, wet, s::Surface, area)
+    consumed = sum(max(-div[i], 0.0) * area[i] for i in eachindex(div) if wet[i]; init=0.0)
+    consumed * s.hydrated_depth * s.crust_density * s.hydration * s.retention
 end
 
 """

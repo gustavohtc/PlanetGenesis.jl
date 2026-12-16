@@ -644,3 +644,42 @@ Ajustes de estabilidade necessários para o planeta mais irregular:
   linear por partes. Antes era uma bisseção de 60 iterações.
 - O `gpu/earth.jl` registra a cada 1000 passos qual critério limitou o passo
   de tempo e em que célula.
+
+## Subducção, arcos e regaseificação
+
+Com o planeta irregular, a simulação de 64³ afogava: com 1,4 bilhão de anos não
+havia terra. Faltavam dois retornos que a Terra tem:
+
+- **Subducção** (`subduct`). Onde a superfície converge (∇·v < 0), a crosta
+  máfica afunda em vez de engrossar, e 15% dela volta como crosta félsica de
+  arco vulcânico. Abaixo do nível do mar, a crosta félsica é sedimento erodido
+  e desce com a placa. Nas montanhas ela fica.
+- **Regaseificação** (`regassing_rate`). O fundo do mar consumido leva 7 km de
+  crosta hidratada (2% de água), e 25% dessa água passa do arco e volta ao manto
+  raso. A convergência sob terra firme não leva água, então o oceano se
+  autorregula pela terra que deixa exposta.
+
+**Desempenho.** O colapso orogênico consumia ~80% de cada passo tardio, e os
+pixels polares forçavam ~100 subpassos no transporte da crosta. Com o laço sem
+alocação e o filtro polar na divergência, o passo ficou 2× mais rápido. Os
+4,5 bilhões de anos de 64³ levam 55 min na GPU; os de 32³, 105 s.
+
+Resultado aos 4,5 bilhões de anos, semente 42:
+
+| | 32³ | 64³ | Terra |
+|---|---|---|---|
+| Terra emersa | 26% | 72% | 29% |
+| Crosta média | 11 km | 53 km | ~19 km |
+| Relevo | −3,0 a 12,6 km | −11,1 a 3,5 km | −11 a 8,8 km |
+| Oceano (camada global) | 1,0 km | 2,5 km | 2,7 km |
+| Superfície | 287 K | 287 K | 288 K |
+| Simetria do relevo | 0,45–0,49 | 0,46–0,57 | — |
+
+**Limitação: a produção de crosta depende da resolução.** Em 64³, a célula
+mais rasa do manto fica a ~100 km de profundidade (200 km em 32³). Ali o
+solidus é mais baixo e a fusão por descompressão é maior: o tubo de calor é
+~100× mais forte e a água degaseificada é o dobro. A reciclagem acompanha
+até ~1 bilhão de anos (crosta de 25 km, 27% de terra). Depois, a crosta
+continental se acumula em planaltos no teto de 70 km. O próximo passo é ligar a
+fusão rasa à espessura da litosfera (a placa fria não funde), em vez de à
+profundidade da célula.

@@ -17,7 +17,9 @@ export Surface,
     erode,
     differentiate,
     collapse,
-    smooth_map
+    smooth_map,
+    regassing_rate,
+    subduct
 export metal_volume_fraction, SECONDS_PER_YEAR, Volatile, surface_pressure, degassed_mass
 export snapshot_name, snapshot_files, migrate_legacy, StorageError
 export save_checkpoint, load_checkpoint, TraceField, step_traced!

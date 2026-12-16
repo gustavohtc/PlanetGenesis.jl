@@ -158,3 +158,44 @@ end
     @test maximum(s) < 1 && count(>(1e-3), s) > 4
     @test smooth_map(fill(2.0, 16, 32), 0.2, area) ≈ fill(2.0, 16, 32)
 end
+
+@testset "Regassing" begin
+    s = Surface()
+    nlat, nlon, R = 8, 16, 6.371e6
+    area = map_areas(nlat, nlon, R)
+    div = fill(-1e-8, nlat, nlon) # converging everywhere
+    all_wet = trues(nlat, nlon)
+    full = regassing_rate(div, all_wet, s, area)
+    @test full ≈ 1e-8 * 4π * R^2 * s.hydrated_depth * s.crust_density * s.hydration * s.retention
+    # Convergence on land carries no water; divergence carries none either.
+    @test regassing_rate(div, falses(nlat, nlon), s, area) == 0
+    @test regassing_rate(-div, all_wet, s, area) == 0
+    half = [j <= nlat ÷ 2 for j in 1:nlat, _ in 1:nlon]
+    @test regassing_rate(div, half, s, area) ≈ full / 2
+end
+
+@testset "Subduction" begin
+    s = Surface()
+    h = fill(2.0e4, 2, 2)
+    felsic = [0.0 1.0e4; 0.0 1.0e4]
+    div = [-1e-8 -1e-8; 1e-8 0.0]
+    b = subduct(h, felsic, div, s, 1e7)
+    consumed = 2.0e4 * (1 - exp(-0.1))
+    @test b.h[1, 1] ≈ 2.0e4 - consumed * (1 - s.arc_fraction) # oceanic: sinks
+    @test b.felsic[1, 1] ≈ s.arc_fraction * consumed # arc crust
+    @test b.h[1, 2] ≈ 2.0e4 - 1.0e4 * (1 - exp(-0.1)) * (1 - s.arc_fraction)
+    @test b.h[2, :] == h[2, :] # no convergence, no subduction
+    @test b.h .+ b.sunk ≈ h # volume: kept or sunk
+end
+
+@testset "Sediment subduction" begin
+    s = Surface()
+    h = fill(2.0e4, 1, 2)
+    felsic = fill(1.0e4, 1, 2)
+    div = fill(-1e-8, 1, 2)
+    b = subduct(h, felsic, div, s, 1e7; wet=[true false])
+    lost = 1 - exp(-0.1)
+    @test b.felsic[1, 1] ≈ 1.0e4 * (1 - lost) + s.arc_fraction * 1.0e4 * lost # sediment goes down
+    @test b.felsic[1, 2] ≈ 1.0e4 + s.arc_fraction * 1.0e4 * lost # mountains stay
+    @test b.h .+ b.sunk ≈ h
+end
