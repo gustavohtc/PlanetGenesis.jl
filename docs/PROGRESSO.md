@@ -711,6 +711,18 @@ significância.
 | `denudation` | `Surface.denudation_time = 1e9` anos | `Inf` (desligada) |
 | `all` | as três juntas | — |
 
+**Conservação nas variantes** (revisão do PR #14):
+
+- **`collapse_sweep`**: quando nenhum terreno ao alcance tem espaço (mapa
+  saturado), o excedente volta ao planalto como camada uniforme e é informado
+  em `stranded` (também em `device_fetch(...).surface.stranded`). Antes ele
+  desaparecia: com malha 2×3 e 71 km, perdia 6000 m³.
+- **`denude`**: o sedimento mantém a mistura de origem, então o volume félsico
+  também se conserva. Antes, a crosta máfica erodida virava félsica.
+
+Os testes "Collapse without room" e "Denudation" cobrem saturação total e
+capacidade parcial, nos métodos `:sweep` e `:relax`, e origem máfica e mista.
+
 **Reprodução.** O teste "Resolution comparison at 16³" em `gpu/test.jl`
 compara o controle com `gpu/reference/control16_6a66ddc.csv`, gerado no commit
 `6a66ddc` com o mesmo script (sementes 42 e 7). Hoje a reprodução é idêntica
@@ -719,20 +731,26 @@ bit a bit, e a mesma execução repetida no mesmo processo também. A tolerânci
 reordenadas e fica três ordens abaixo da diferença entre sementes (crosta de
 58,7 contra 60,1 km em 16³). O teste também confere que não falta nenhuma
 idade, que todas as séries são finitas e que o número de passos fica a 1%.
-Com a variante `all`, confere que as idades e as séries são finitas. São 171
-verificações em 55 s.
+Com a variante `all`, confere que as idades e as séries são finitas. Também
+confere que cada intervalo tem no máximo um passo cortado, que todo passo é
+contado sob um limitador e que o colapso não retém volume. O teste "Output
+ages cut the step, not the adaptive sequence" força uma saída curta (0,3 do
+passo candidato). Ele confere que o tempo cai exatamente na idade, que o
+candidato não muda e que a sequência adaptativa continua. São 206
+verificações em ~56 s.
 
-**Resultado** (Apple M5 Pro, Metal Float32, Julia 1.13.3, a partir de
-`6a66ddc` com as mudanças locais; 10⁸ anos; média ± desvio de 3 sementes):
+**Resultado** (Apple M5 Pro, Metal Float32, Julia 1.13.3, commit `75cd535`;
+10⁸ anos; média ± desvio de 3 sementes). O fluxo médio é a média ponderada
+por dt no intervalo de 10⁷ a 10⁸ anos. O instantâneo é o do último passo.
 
-| Variante | Malha | Crosta média | Terra emersa | Oceano | Fluxo térmico | s/Ma (10⁷→10⁸) |
-|---|---|---|---|---|---|---|
-| controle | 24³ | 36,4 ± 1,0 km | 35,0 ± 1,8% | 1,07 km | 197 ± 2 TW | 0,053 |
-| controle | 32³ | 20,1 ± 0,6 km | 32,0 ± 0,9% | 1,19 km | 188 ± 0,4 TW | 0,085 |
-| convecção | 24³ | 52,9 ± 0,3 km | 18,3 ± 0,4% | 2,76 km | 112 ± 19 TW | 0,12 |
-| convecção | 32³ | 35,4 ± 0,4 km | 32,3 ± 0,7% | 2,50 km | 95 ± 12 TW | 0,21 |
-| todas | 24³ | 53,1 ± 0,2 km | 13,2 ± 0,7% | 2,76 km | 104 ± 12 TW | 0,11 |
-| todas | 32³ | 35,6 ± 0,4 km | 33,5 ± 0,6% | 2,50 km | 105 ± 7 TW | 0,18 |
+| Variante | Malha | Crosta média | Terra emersa | Oceano | Fluxo médio | Fluxo instantâneo | s/Ma |
+|---|---|---|---|---|---|---|---|
+| controle | 24³ | 36,4 ± 1,0 km | 35,0 ± 1,8% | 1,07 km | 469 ± 1 TW | 197 ± 2 TW | 0,053 |
+| controle | 32³ | 20,1 ± 0,6 km | 32,0 ± 0,9% | 1,19 km | 429 ± 2 TW | 188 ± 0,4 TW | 0,084 |
+| convecção | 24³ | 52,9 ± 0,3 km | 18,3 ± 0,4% | 2,76 km | 397 ± 1 TW | 112 ± 19 TW | 0,12 |
+| convecção | 32³ | 35,4 ± 0,4 km | 32,3 ± 0,7% | 2,50 km | 367 ± 1 TW | 95 ± 12 TW | 0,19 |
+| todas | 24³ | 53,2 ± 0,3 km | 13,1 ± 0,6% | 2,76 km | 397 ± 1 TW | 109 ± 13 TW | 0,11 |
+| todas | 32³ | 35,6 ± 0,4 km | 33,5 ± 0,6% | 2,50 km | 367 ± 1 TW | 109 ± 13 TW | 0,18 |
 
 `collapse` e `denudation` coincidem com o controle até 10⁸ anos: a crosta e
 a terra diferem em menos de 0,1 km e 0,1%. Os dois métodos de colapso dão
@@ -742,23 +760,42 @@ Conclusões até 10⁸ anos:
 
 - **A malha domina a semente.** Na crosta, a mudança de 24³ para 32³ é de
   16 a 17 km, contra um desvio entre sementes de 0,2 a 1 km. Na terra e no
-  oceano também passa de dois erros-padrão em todas as variantes. A
-  dependência de malha já existe com 10⁸ anos e no controle, então não é
-  efeito das mudanças locais.
+  oceano também passa de dois erros-padrão em todas as variantes (indicação
+  exploratória, com 3 sementes). A dependência de malha já existe com 10⁸
+  anos e no controle, então não é efeito das mudanças locais.
 - **A chave de convecção é a mudança física relevante.** Sem a difusão
-  turbulenta dupla, o manto perde calor mais devagar (o fluxo cai quase à metade), a crosta
+  turbulenta dupla, o fluxo médio cai ~15% (469 → 397 TW em 24³), a crosta
   engrossa 15 a 17 km e o oceano passa de ~1,1 para ~2,6 km. O fluxo
-  instantâneo fica ruidoso entre sementes (desvio de 10 a 20%). Uma média
-  temporal no intervalo seria uma métrica melhor para a campanha longa.
+  instantâneo varia 10 a 20% entre sementes, e a média ponderada por dt
+  reduz esse desvio a menos de 0,5%. A versão anterior desta seção dizia
+  "fluxo quase à metade". Essa leitura vinha do valor instantâneo e foi
+  corrigida.
 - **A fração de núcleo líquido depende da malha** (0,982 em 24³ contra 0,946 em
   32³ no controle), pela discretização das células do núcleo.
-- **Passo**: todas as 150 saídas tiveram o passo limitado pela variação de
-  temperatura, nunca pelo `dt_max`. Reduzir o passo, na campanha longa,
-  exige reduzir os alvos adaptativos.
+- **Passo.** O passo executado é `min(run.dt, limit)`. Quando a idade pedida
+  corta o passo (`truncated`), o candidato adaptativo (`candidate_dt`) não
+  muda. O limitador descreve o candidato seguinte e só é contado em passos
+  não cortados. Nos 56.233 passos das 30 execuções:
+  - a temperatura limitou 49.545 passos (88%);
+  - o teto de crescimento ×1,3 limitou 2.608;
+  - o `dt_min` = 1 ano limitou 3.930, todos antes de 10⁵ anos, no oceano de
+    magma, onde o alvo de variação de temperatura não é respeitado;
+  - os 150 passos cortados são exatamente o último de cada saída;
+  - metal, fluxo e `dt_max` não limitaram nenhum passo.
+
+  A versão anterior desta seção dizia que "todas as 150 saídas tiveram o
+  passo limitado pela temperatura". Estava errada: o rótulo vinha do passo
+  cortado e não incluía o teto de crescimento. Como o `dt_max` nunca limita,
+  reduzir o passo na campanha longa exige reduzir `target_T` e `target_M`.
+  O passo efetivo do intervalo é registrado em `mean_dt`.
 - **Custo**: 32³ custa 1,6 a 1,8× mais por Ma que 24³. A variante de convecção
   custa ~2× mais, porque dá mais passos. As 30 execuções levaram ~18 min.
-- **Teto da crosta**: na variante `all` em 24³ a espessura máxima chegou a
-  70,0005 km, acima de `max_crust`. Isso entra na auditoria da F2.
+- **Colapso**: `:sweep` termina sem volume retido em todos os casos. `:relax`
+  (controle) deixa até 5 km³ acima do teto ao esgotar as 2000 passadas
+  (`collapse_stranded_km3`), uma fração de ~2·10⁻¹⁰ do volume da crosta.
+- **Teto da crosta**: só a variante `all` em 24³ passa de `max_crust`, com até
+  70,0006 km. Ela é a única com colapso e denudação juntos, e a denudação
+  deposita sedimento depois do colapso. Isso entra na auditoria da F2.
 
 **Memória.** `device_peak_MB` é o `currentAllocatedSize` do Metal, de 9 a
 23 MB. `host_peak_MB` é o `maxrss` do processo, ~1,4 a 1,5 GB, a maior parte
