@@ -468,7 +468,8 @@ end
             r.steps_dt_min +
             r.steps_truncated for r in rows
         ]
-        @test sum(counted) == rows[end].steps
+        @test sum(counted) == rows[end].steps == sum(r -> r.interval_steps, rows)
+        @test all(r -> r.heat_flow_mean_TW > 0 && r.mean_dt > 0, rows)
         @test all(r -> r.collapse_stranded_km3 == 0, rows)
         for (row, r) in zip(rows, ref), k in physical
             x, y = getfield(row, Symbol(k)), parse(Float64, r[k])

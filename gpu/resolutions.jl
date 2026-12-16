@@ -48,7 +48,10 @@ const COLUMNS = [
     "steps_dt_max",
     "steps_dt_min",
     "steps_truncated",
+    "interval_steps",
+    "mean_dt",
     "heat_flow_TW",
+    "heat_flow_mean_TW",
     "mean_T",
     "cmb_T",
     "mantle_melt",
@@ -139,10 +142,13 @@ function compare_case(
         # What bounded each step of this interval: the process that set the
         # next step, or the cut that landed it on the requested age.
         counts = Dict(k => 0 for k in LIMITERS)
+        energy = 0.0 # TW·yr: heat flow weighted by step over the interval
+        start = run.time
         while run.time < age * (1 - 1e-9)
             r = device_step!(run; limit=age - run.time)
             steps += 1
             dt, flow, truncated = r.dt, r.heat_flow, r.truncated
+            energy += flow * dt
             truncated || (limiter = string(r.limiter))
             counts[truncated ? :truncated : r.limiter] += 1
             isnothing(dev) || (device_peak = max(device_peak, dev.currentAllocatedSize))
@@ -179,7 +185,10 @@ function compare_case(
                 steps_dt_max=counts[:dt_max],
                 steps_dt_min=counts[:dt_min],
                 steps_truncated=counts[:truncated],
-                heat_flow_TW=flow / 1e12,
+                interval_steps=sum(values(counts)),
+                mean_dt=(f.time - start) / sum(values(counts)), # effective step over the interval
+                heat_flow_TW=flow / 1e12, # of the last step
+                heat_flow_mean_TW=energy / (f.time - start) / 1e12, # dt-weighted over the interval
                 mean_T=d.mean_temperature,
                 cmb_T=d.cmb_temperature,
                 mantle_melt=d.mantle_melt,
@@ -272,6 +281,8 @@ end
 
 const SUMMARY_METRICS = [
     "heat_flow_TW",
+    "heat_flow_mean_TW",
+    "mean_dt",
     "mantle_melt",
     "liquid_core",
     "crust_mean_km",
