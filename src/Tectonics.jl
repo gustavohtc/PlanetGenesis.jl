@@ -70,7 +70,11 @@ function map_divergence(ve, vn, R)
         west = (ve[j, k] + ve[j, mod1(k - 1, nlon)]) / 2 * side
         up = j < nlat ? (vn[j, k] + vn[j + 1, k]) / 2 * R * dlon * cos(north) : 0.0
         down = j > 1 ? (vn[j, k] + vn[j - 1, k]) / 2 * R * dlon * cos(south) : 0.0
-        d[j, k] = (east - west + up - down) / area
+        # Polar filter: the east-west difference is taken over at least a
+        # latitude step, or the narrow polar pixels amplify velocity noise.
+        width = dlon * (sin(north) - sin(south)) / dlat
+        filter = width / max(width, dlat)
+        d[j, k] = ((east - west) * filter + up - down) / area
     end
     d
 end
@@ -87,7 +91,9 @@ function advect_crust(h, ve, vn, dt, R, area)
     pixel = π * R / nlat
     div = map_divergence(ve, vn, R)
     # Substeps: at most a pixel of travel and a 20% thickness change each.
-    steps = max(1, ceil(Int, speed * dt / pixel), ceil(Int, maximum(abs, div) * dt / 0.2))
+    steps = clamp(
+        max(ceil(Int, speed * dt / pixel), ceil(Int, maximum(abs, div) * dt / 0.2)), 1, 64
+    )
     tau = dt / steps
     volume = sum(h .* area)
     for _ in 1:steps
@@ -210,23 +216,28 @@ function collapse(h, felsic, s::Surface, area; passes=2000)
     nlat, nlon = size(h)
     limit = s.max_crust
     for _ in 1:passes
-        maximum(h) <= limit * (1 + 1e-9) && break
+        moved = false
         for j in 1:nlat, k in 1:nlon
             excess = h[j, k] - limit
-            excess > 0 || continue
+            excess > limit * 1e-9 || continue
+            moved = true
             share = felsic[j, k] / h[j, k]
-            volume = excess * area[j, k]
-            neighbours = ((j, mod1(k - 1, nlon)), (j, mod1(k + 1, nlon)))
-            j > 1 && (neighbours = (neighbours..., (j - 1, k)))
-            j < nlat && (neighbours = (neighbours..., (j + 1, k)))
-            part = volume / length(neighbours)
-            for (a, b) in neighbours
+            neighbours = 2 + (j > 1) + (j < nlat)
+            part = excess * area[j, k] / neighbours
+            for (a, b) in (
+                (j, mod1(k - 1, nlon)),
+                (j, mod1(k + 1, nlon)),
+                (max(j - 1, 1), k),
+                (min(j + 1, nlat), k),
+            )
+                a == j && b == k && continue # no row beyond the pole
                 h[a, b] += part / area[a, b]
                 felsic[a, b] += share * part / area[a, b]
             end
             h[j, k] = limit
             felsic[j, k] -= share * excess
         end
+        moved || break
     end
     (; h, felsic)
 end
