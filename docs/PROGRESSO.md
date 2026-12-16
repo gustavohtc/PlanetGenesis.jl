@@ -683,3 +683,85 @@ até ~1 bilhão de anos (crosta de 25 km, 27% de terra). Depois, a crosta
 continental se acumula em planaltos no teto de 70 km. O próximo passo é ligar a
 fusão rasa à espessura da litosfera (a placa fria não funde), em vez de à
 profundidade da célula.
+
+## F1 — Comparação curta entre resoluções (issue #1, primeiro PR)
+
+`gpu/resolutions.jl` roda o mesmo planeta (parâmetros e semente) em várias
+malhas, com saídas exatamente nas idades 10³, 10⁵, 10⁶, 10⁷ e 10⁸ anos. O
+último passo antes de cada idade é encurtado para cair nela. Cada caso grava
+uma linha por idade em `comparison.csv`, com as métricas, as chaves, o passo e
+o que o limitou, o tempo por Ma e a memória de pico. Também grava um mapa de
+elevação com escala comum (−8 a +8 km em relação ao nível do mar).
+`summary.csv` traz a média e o desvio entre sementes em cada malha, e a
+mudança da malha mais grossa para a mais fina comparada a dois erros-padrão
+dessa diferença. Com 3 sementes, essa marca é exploratória, não um teste de
+significância.
+
+```
+./gpu/julia gpu/resolutions.jl OUT 24,32 42,7,1234 control,convection,collapse,denudation,all
+./gpu/julia gpu/resolutions.jl --summary OUT
+```
+
+**Chaves das mudanças posteriores a `6a66ddc`.** O padrão reproduz `6a66ddc`:
+
+| Variante | Chave | Controle |
+|---|---|---|
+| `convection` | `PhysicalPlanet.eddy_where_resolved = false`: sem difusão turbulenta onde o fluxo do manto é resolvido | `true` |
+| `collapse` | `Surface.collapse_method = :sweep`: colapso em uma passada | `:relax` |
+| `denudation` | `Surface.denudation_time = 1e9` anos | `Inf` (desligada) |
+| `all` | as três juntas | — |
+
+**Reprodução.** O teste "Resolution comparison at 16³" em `gpu/test.jl`
+compara o controle com `gpu/reference/control16_6a66ddc.csv`, gerado no commit
+`6a66ddc` com o mesmo script (sementes 42 e 7). Hoje a reprodução é idêntica
+bit a bit, e a mesma execução repetida no mesmo processo também. A tolerância
+é relativa de 1e-5 (~100 ulps em Float32). Ela permite que reduções sejam
+reordenadas e fica três ordens abaixo da diferença entre sementes (crosta de
+58,7 contra 60,1 km em 16³). O teste também confere que não falta nenhuma
+idade, que todas as séries são finitas e que o número de passos fica a 1%.
+Com a variante `all`, confere que as idades e as séries são finitas. São 171
+verificações em 55 s.
+
+**Resultado** (Apple M5 Pro, Metal Float32, Julia 1.13.3, a partir de
+`6a66ddc` com as mudanças locais; 10⁸ anos; média ± desvio de 3 sementes):
+
+| Variante | Malha | Crosta média | Terra emersa | Oceano | Fluxo térmico | s/Ma (10⁷→10⁸) |
+|---|---|---|---|---|---|---|
+| controle | 24³ | 36,4 ± 1,0 km | 35,0 ± 1,8% | 1,07 km | 197 ± 2 TW | 0,053 |
+| controle | 32³ | 20,1 ± 0,6 km | 32,0 ± 0,9% | 1,19 km | 188 ± 0,4 TW | 0,085 |
+| convecção | 24³ | 52,9 ± 0,3 km | 18,3 ± 0,4% | 2,76 km | 112 ± 19 TW | 0,12 |
+| convecção | 32³ | 35,4 ± 0,4 km | 32,3 ± 0,7% | 2,50 km | 95 ± 12 TW | 0,21 |
+| todas | 24³ | 53,1 ± 0,2 km | 13,2 ± 0,7% | 2,76 km | 104 ± 12 TW | 0,11 |
+| todas | 32³ | 35,6 ± 0,4 km | 33,5 ± 0,6% | 2,50 km | 105 ± 7 TW | 0,18 |
+
+`collapse` e `denudation` coincidem com o controle até 10⁸ anos: a crosta e
+a terra diferem em menos de 0,1 km e 0,1%. Os dois métodos de colapso dão
+o mesmo mapa, e a denudação, com tempo de 10⁹ anos, ainda não age.
+
+Conclusões até 10⁸ anos:
+
+- **A malha domina a semente.** Na crosta, a mudança de 24³ para 32³ é de
+  16 a 17 km, contra um desvio entre sementes de 0,2 a 1 km. Na terra e no
+  oceano também passa de dois erros-padrão em todas as variantes. A
+  dependência de malha já existe com 10⁸ anos e no controle, então não é
+  efeito das mudanças locais.
+- **A chave de convecção é a mudança física relevante.** Sem a difusão
+  turbulenta dupla, o manto perde calor mais devagar (o fluxo cai quase à metade), a crosta
+  engrossa 15 a 17 km e o oceano passa de ~1,1 para ~2,6 km. O fluxo
+  instantâneo fica ruidoso entre sementes (desvio de 10 a 20%). Uma média
+  temporal no intervalo seria uma métrica melhor para a campanha longa.
+- **A fração de núcleo líquido depende da malha** (0,982 em 24³ contra 0,946 em
+  32³ no controle), pela discretização das células do núcleo.
+- **Passo**: todas as 150 saídas tiveram o passo limitado pela variação de
+  temperatura, nunca pelo `dt_max`. Reduzir o passo, na campanha longa,
+  exige reduzir os alvos adaptativos.
+- **Custo**: 32³ custa 1,6 a 1,8× mais por Ma que 24³. A variante de convecção
+  custa ~2× mais, porque dá mais passos. As 30 execuções levaram ~18 min.
+- **Teto da crosta**: na variante `all` em 24³ a espessura máxima chegou a
+  70,0005 km, acima de `max_crust`. Isso entra na auditoria da F2.
+
+**Memória.** `device_peak_MB` é o `currentAllocatedSize` do Metal, de 9 a
+23 MB. `host_peak_MB` é o `maxrss` do processo, ~1,4 a 1,5 GB, a maior parte
+do Julia e da compilação. Como os casos rodam no mesmo processo, os dois picos
+são cumulativos, não por caso. Para medir por caso na campanha longa, rodar
+cada caso em um processo separado.

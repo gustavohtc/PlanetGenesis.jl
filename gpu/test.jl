@@ -392,3 +392,62 @@ end
     @test maximum(f.volatiles.crust) <= p.surface.max_crust * (1 + 1e-6)
     @test sf.speed > 0
 end
+
+# Resolution comparison (issue #1): the control reproduces 6a66ddc at the
+# comparison ages, and every variant gives finite outputs at every age.
+include("resolutions.jl")
+@testset "Resolution comparison at 16³" begin
+    lines = filter(
+        l -> !startswith(l, '#'),
+        readlines(joinpath(@__DIR__, "reference", "control16_6a66ddc.csv")),
+    )
+    header = split(lines[1], ',')
+    reference = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    # Physical outputs that must reproduce. Tolerance: rtol 1e-5, ~100 Float32
+    # ulps, room for reassociated reductions but 3 orders below the spread
+    # between seeds (crust 58.7 vs 60.1 km, land 0.24 vs 0.20); absolute
+    # floor for quantities that start at zero (crust before the surface forms).
+    physical = [
+        "heat_flow_TW",
+        "mean_T",
+        "cmb_T",
+        "mantle_melt",
+        "liquid_core",
+        "magma_ocean_depth",
+        "crust_mean_km",
+        "crust_max_km",
+        "land_fraction",
+        "highest_km",
+        "deepest_km",
+        "ocean_km",
+        "H2O_bar",
+        "CO2_bar",
+        "regassed_ocean_km",
+        "escaped_ocean_km",
+    ]
+    for seed in (42, 7)
+        rows = compare_case(16, seed, "control")
+        ref = filter(r -> r["seed"] == string(seed), reference)
+        @test length(rows) == length(COMPARISON_AGES) == length(ref) # no missing output
+        @test [r.years for r in rows] ≈ COMPARISON_AGES rtol = 1e-9 # outputs on the ages
+        # Every number finite (denudation_time is Inf: switched off).
+        numbers(r) = (x for (k, x) in pairs(r) if x isa Real && k !== :denudation_time)
+        @test all(r -> all(isfinite, numbers(r)), rows)
+        for (row, r) in zip(rows, ref), k in physical
+            x, y = getfield(row, Symbol(k)), parse(Float64, r[k])
+            ok = isapprox(x, y; rtol=1e-5, atol=1e-9)
+            ok || @info "control differs from 6a66ddc" seed row.age k x y
+            @test ok
+        end
+        @test all(
+            abs(row.steps - parse(Int, r["steps"])) <= 0.01 * row.steps for
+            (row, r) in zip(rows, ref)
+        )
+    end
+    rows = compare_case(16, 42, "all")
+    @test [r.years for r in rows] ≈ COMPARISON_AGES rtol = 1e-9
+    @test all(
+        r -> all(isfinite, (r.heat_flow_TW, r.crust_mean_km, r.land_fraction, r.ocean_km)), rows
+    )
+    @test rows[end].collapse_method === :sweep && !rows[end].eddy_where_resolved
+end

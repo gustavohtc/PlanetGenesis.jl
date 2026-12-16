@@ -377,6 +377,12 @@ function surface_tectonics!(run, dt)
     felsic = min.(felsic, h)
     z = PG.isostatic_elevation(h, theta, surf, area; felsic)
     level = PG.sea_level(z, area, volume)
+    if volume > 0 && isfinite(surf.denudation_time) # rivers carry the land to the sea
+        e = PG.denude(h, felsic, z, level, z .< level, surf, dt, area)
+        h, felsic = e.h, e.felsic
+        z = PG.isostatic_elevation(h, theta, surf, area; felsic)
+        level = PG.sea_level(z, area, volume)
+    end
     t.felsic = felsic
     copyto!(v.crust, eltype(v.crust).(h))
     t.elevation = z

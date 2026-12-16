@@ -285,6 +285,11 @@ end
 # temperature (shell means), as in 1D magma-ocean models. Each interface uses
 # the smaller of the viscous and inertial limits. Geometric relaxation damps the lagged
 # feedback between diffusivity and gradient.
+function resolved_viscosity(run)
+    p = run.physics.planet
+    convection_on(run) && !p.eddy_where_resolved ? p.convection_viscosity : Inf
+end
+
 function shell_eddy!(run)
     ph, s, q = run.phys, run.s, run.phys.q
     F = float_type(run)
@@ -347,6 +352,13 @@ function shell_eddy!(run)
         l = R * minimum(abs(r - b) for b in edges)
         drive = alpha * g * excess
         interface[k + 1] = min(drive * l^4 / (18nu), l^2 * sqrt(drive / 16))
+        # Where the mantle flow is resolved (solid silicate at or above the
+        # Darcy viscosity floor) it carries the heat itself: an eddy flux on
+        # top would count convection twice and smear the plumes away.
+        resolved = resolved_viscosity(run)
+        if (m[k] + m[k + 1]) / 2 < 0.5 && nu * rho >= resolved
+            interface[k + 1] = 0.0
+        end
     end
     floor = 1e-12
     for k in 1:K

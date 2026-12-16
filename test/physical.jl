@@ -199,3 +199,36 @@ end
     @test b.felsic[1, 2] ≈ 1.0e4 + s.arc_fraction * 1.0e4 * lost # mountains stay
     @test b.h .+ b.sunk ≈ h
 end
+
+@testset "Collapse of a large plateau" begin
+    s = Surface(; collapse_method=:sweep)
+    nlat, nlon = 32, 64
+    area = map_areas(nlat, nlon, 6.371e6)
+    h = fill(1.0e4, nlat, nlon)
+    h[10:20, 10:40] .= s.max_crust
+    h[15, 25] = 3s.max_crust # a peak inside a wide plateau
+    h[5, 50] = 1.5s.max_crust # and a separate one
+    felsic = h ./ 2
+    c = collapse(h, felsic, s, area)
+    @test maximum(c.h) <= s.max_crust * (1 + 1e-9)
+    @test sum(c.h .* area) ≈ sum(h .* area)
+    @test sum(c.felsic .* area) ≈ sum(felsic .* area)
+    @test all(c.felsic .<= c.h .* (1 + 1e-9))
+    @test c.h[1, 1] == 1.0e4 # far away, untouched
+end
+
+@testset "Denudation" begin
+    s = Surface(; denudation_time=1e9)
+    area = ones(1, 3)
+    h = [6.0e4 1.0e4 1.0e4]
+    felsic = [6.0e4 0.0 0.0]
+    z = [2000.0 -3000.0 -3000.0]
+    wet = z .< 0
+    d = denude(h, felsic, z, 0.0, wet, s, s.denudation_time, area)
+    f = 1 - s.felsic_density / s.mantle_density
+    removed = 2000 / f * (1 - exp(-1))
+    @test d.h[1] ≈ 6.0e4 - removed
+    @test d.h[2] ≈ 1.0e4 + removed / 2 # sediment on the seafloor
+    @test sum(d.h) ≈ sum(h)
+    @test sum(d.felsic) ≈ sum(felsic)
+end
