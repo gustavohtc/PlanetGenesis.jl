@@ -10,6 +10,8 @@ mutable struct Volatiles{A,C}
     connected::A # 1 inside the surface magma ocean
     extracted::A # silicate volume fraction extracted this step
     depleted::A # cumulative extracted fraction of the silicate (fertility used)
+    zone::A # weight of the extraction zone (buoyant melt outside the magma ocean)
+    relative::A # extraction relative to cells at the same radius
     crust::C # crust thickness map (m), latitude × longitude
     increment::C # this step's crust, before normalization
     area::C # pixel areas (m²)
@@ -26,13 +28,20 @@ mutable struct Volatiles{A,C}
     escaped::Float64 # kg of water lost to space (its hydrogen), cumulative
 end
 
-function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, ::Type{F}) where {F}
+function volatile_state(backend, n, p::PG.PhysicalPlanet, metal, weight, ::Type{F}) where {F}
     z() = KA.zeros(backend, F, n, n, n)
-    conc = [(a = z(); a .= F(v.initial) .* (one(F) .- metal); a) for v in p.volatiles]
+    w = z()
+    copyto!(w, F.(weight))
+    conc = [(a = z(); a .= F(v.initial) .* (one(F) .- metal) .* w; a) for v in p.volatiles]
+    # Richer blobs are also more fertile: negative depletion is extra basalt.
+    depleted = z()
+    depleted .= F(p.fertility) .* (one(F) .- w)
     Volatiles(
         conc,
         [z() for _ in p.volatiles],
         z(),
+        z(),
+        depleted,
         z(),
         z(),
         KA.zeros(backend, F, 2n, 4n),
@@ -128,13 +137,25 @@ function pixel_areas(backend, nlat, nlon, R, ::Type{F}) where {F}
     d
 end
 
+@kernel function relative_extraction!(E, X, Xbar, mask)
+    I = @index(Global, Cartesian)
+    F = eltype(E)
+    @inbounds E[I] = mask[I] != 0x00 && Xbar[I] > zero(F) ? X[I] / Xbar[I] : zero(F)
+end
+
 # Melt above the retained porosity in cells outside the magma ocean, limited
 # by percolation: the fraction v dt / depth reaches the surface this step,
 # with Kozeny–Carman speed v = a² φ² Δρ g / (1000 η).
-@kernel function extract_melt!(X, D, ps, M, P, conn, mask, retained, perc, crossover, fertility, n)
+@kernel function extract_melt!(
+    X, D, Z, ps, M, P, conn, mask, retained, perc, crossover, width, fertility, n
+)
     I = @index(Global, Cartesian)
     F = eltype(X)
-    @inbounds if mask[I] != 0x00 && conn[I] == zero(F) && P[I] < crossover
+    # Melt is buoyant above the density crossover; the cut is spread over one
+    # cell's pressure span so the voxel staircase does not imprint the grid.
+    @inbounds buoyant = clamp((crossover + width - P[I]) / (2width), zero(F), one(F))
+    @inbounds Z[I] = mask[I] != 0x00 && conn[I] == zero(F) ? buoyant * (one(F) - M[I]) : zero(F)
+    @inbounds if mask[I] != 0x00 && conn[I] == zero(F) && buoyant > zero(F)
         phi = ps[I]
         x = cell_coord(I[1], n, F)
         y = cell_coord(I[2], n, F)
@@ -142,7 +163,9 @@ end
         depth = max(one(F) - sqrt(x * x + y * y + z * z), one(F) / F(n))
         fraction = min(one(F), perc * phi * phi / depth)
         # Only the fertile (basaltic) part of the source can leave.
-        share = min(max(phi - retained, zero(F)) * fraction, max(fertility - D[I], zero(F)))
+        share = min(
+            buoyant * max(phi - retained, zero(F)) * fraction, max(fertility - D[I], zero(F))
+        )
         D[I] += share
         X[I] = (one(F) - M[I]) * share
     else
@@ -208,7 +231,7 @@ end
 
 # Crust thickness: extracted volume integrated along the radius under each
 # map pixel, thickness += R Σ X(r) r² Δr.
-@kernel function crust_gather!(crust, X, mask, n, R)
+@kernel function crust_gather!(crust, X, Z, mask, n, R)
     j, k = @index(Global, NTuple)
     F = eltype(crust)
     nlat, nlon = size(crust)
@@ -218,6 +241,7 @@ end
     steps = 2n
     dr = one(F) / F(steps)
     acc = zero(F)
+    zone = zero(F)
     for m in 1:steps
         r = (F(m) - F(0.5)) * dr
         i1 = clamp(
@@ -231,9 +255,12 @@ end
         )
         @inbounds if mask[i1, i2, i3] != 0x00
             acc += X[i1, i2, i3] * r * r * dr
+            zone += Z[i1, i2, i3] * r * r * dr
         end
     end
-    @inbounds crust[j, k] = acc * R
+    # Mean extracted fraction of the zone this ray samples: how many voxels
+    # the ray happens to cross (faces versus corners of the cube) drops out.
+    @inbounds crust[j, k] = zone > zero(F) ? acc / zone : zero(F)
 end
 
 "Volatile exchange, melt extraction and crust growth for one step."
@@ -301,6 +328,7 @@ function volatiles!(run, dt)
         extract_melt!,
         v.extracted,
         v.depleted,
+        v.zone,
         ps,
         s.metal,
         s.pressure,
@@ -309,6 +337,7 @@ function volatiles!(run, dt)
         F(p.retained_melt),
         F(perc),
         F(p.density_crossover / PG.pressure_scale(p)),
+        F(p.silicate_density * PG.surface_gravity(p) * q.dx / PG.pressure_scale(p)),
         F(p.fertility),
         n,
     )
@@ -331,17 +360,52 @@ function volatiles!(run, dt)
             (dt * PG.SECONDS_PER_YEAR)
         volume = Float64(sum(v.extracted)) * Float64(q.dx)^3
         if volume > 0
+            # Each cell counts relative to the cells at its exact radius: the
+            # radial profile of melting is resolved by only a few voxels, whose
+            # radii follow the cube, so only lateral differences shape the map.
+            launch(
+                run,
+                group_sums3!,
+                run.group_sum,
+                run.group_moment,
+                run.group_a,
+                v.extracted,
+                v.zone,
+                v.zone,
+                run.perm,
+                run.starts;
+                ndrange=run.groups,
+            )
+            xs = Float64.(Array(run.group_sum))
+            zs = Float64.(Array(run.group_moment))
+            copyto!(run.group_a, F.([z > 0 ? x / z : 0.0 for (x, z) in zip(xs, zs)]))
+            launch(
+                run,
+                scatter_groups!,
+                v.relative,
+                v.relative,
+                run.group_a,
+                run.group_a,
+                run.perm,
+                run.starts;
+                ndrange=run.groups,
+            )
+            launch(run, relative_extraction!, v.relative, v.extracted, v.relative, mask)
             # Radial projection, rescaled so the map holds exactly the volume.
             launch(
                 run,
                 crust_gather!,
                 v.increment,
-                v.extracted,
+                v.relative,
+                v.zone,
                 mask,
                 n,
                 F(p.radius);
                 ndrange=size(v.crust),
             )
+            area = Float64.(Array(v.area))
+            smooth = PG.smooth_map(Float64.(Array(v.increment)), 2 / n, area)
+            copyto!(v.increment, F.(max.(smooth, 0.0)))
             mapped = Float64(dot(v.increment, v.area))
             if mapped > 0
                 v.crust .+= F(volume / mapped) .* v.increment

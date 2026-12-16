@@ -52,24 +52,25 @@ function sample_map(h, lat, lon)
     fy * ((1 - fx) * at(j0 + 1, k0) + fx * at(j0 + 1, k0 + 1))
 end
 
-"Horizontal divergence (1/yr) of the east/north velocity (m/yr)."
+"""
+Horizontal divergence (1/yr) of the east/north velocity (m/yr), in finite-volume
+form: the net outflow through the pixel's faces over its area. The face lengths
+vanish at the poles, so the polar pixels stay bounded.
+"""
 function map_divergence(ve, vn, R)
     nlat, nlon = size(ve)
     dlat, dlon = π / nlat, 2π / nlon
     d = similar(ve)
     for j in 1:nlat, k in 1:nlon
-        c = cos(pixel_latitude(j, nlat))
-        east = (ve[j, mod1(k + 1, nlon)] - ve[j, mod1(k - 1, nlon)]) / (2dlon)
-        flux(jj) = vn[jj, k] * cos(pixel_latitude(jj, nlat))
-        # One-sided at the polar rows, where cos(lat) vanishes beyond them.
-        north = if j == 1
-            (flux(2) - flux(1)) / dlat
-        elseif j == nlat
-            (flux(nlat) - flux(nlat - 1)) / dlat
-        else
-            (flux(j + 1) - flux(j - 1)) / (2dlat)
-        end
-        d[j, k] = (east + north) / (R * c)
+        south = -π / 2 + (j - 1) * dlat
+        north = south + dlat
+        area = R^2 * dlon * (sin(north) - sin(south))
+        side = R * dlat
+        east = (ve[j, k] + ve[j, mod1(k + 1, nlon)]) / 2 * side
+        west = (ve[j, k] + ve[j, mod1(k - 1, nlon)]) / 2 * side
+        up = j < nlat ? (vn[j, k] + vn[j + 1, k]) / 2 * R * dlon * cos(north) : 0.0
+        down = j > 1 ? (vn[j, k] + vn[j - 1, k]) / 2 * R * dlon * cos(south) : 0.0
+        d[j, k] = (east - west + up - down) / area
     end
     d
 end
@@ -84,9 +85,10 @@ function advect_crust(h, ve, vn, dt, R, area)
     speed = maximum(sqrt.(ve .^ 2 .+ vn .^ 2))
     speed * dt == 0 && return copy(h)
     pixel = π * R / nlat
-    steps = max(1, ceil(Int, speed * dt / pixel))
-    tau = dt / steps
     div = map_divergence(ve, vn, R)
+    # Substeps: at most a pixel of travel and a 20% thickness change each.
+    steps = max(1, ceil(Int, speed * dt / pixel), ceil(Int, maximum(abs, div) * dt / 0.2))
+    tau = dt / steps
     volume = sum(h .* area)
     for _ in 1:steps
         next = similar(h)
@@ -141,13 +143,19 @@ end
 "Sea level (m) at which the ocean of `volume` m³ fills the lowest ground."
 function sea_level(z, area, volume)
     volume <= 0 && return minimum(z) - 1.0
-    stored(level) = sum(max(level - zz, 0.0) * a for (zz, a) in zip(z, area))
-    lo, hi = minimum(z), maximum(z) + volume / sum(area)
-    for _ in 1:100
-        mid = (lo + hi) / 2
-        stored(mid) < volume ? (lo = mid) : (hi = mid)
+    order = sortperm(vec(z))
+    zs, as = vec(z)[order], vec(area)[order]
+    # Stored volume is piecewise linear in the level: walk up the sorted ground.
+    wet, stored = 0.0, 0.0
+    for i in eachindex(zs)
+        wet += as[i]
+        top = i < length(zs) ? zs[i + 1] : Inf
+        room = stored + wet * (top - zs[i])
+        if room >= volume
+            return zs[i] + (volume - stored) / wet
+        end
+        stored = room
     end
-    (lo + hi) / 2
 end
 
 """
@@ -166,10 +174,15 @@ function erode(h, z, level, s::Surface, dt, R, area)
         flow = zeros(nlat, nlon)
         for j in 1:nlat, k in 1:nlon
             c = cos(pixel_latitude(j, nlat))
-            dlon = max(2π * R * c / nlon, dlat)
-            # East face: flux per unit length times face length.
+            true_dlon = 2π * R * c / nlon
+            dlon = max(true_dlon, dlat)
+            # East face: flux per unit length times face length, with the
+            # polar filter (no longitude step shorter than a latitude step).
             kk = mod1(k + 1, nlon)
-            q = (K[j, k] + K[j, kk]) / 2 * f * (h[j, k] - h[j, kk]) / dlon * dlat
+            q =
+                (K[j, k] + K[j, kk]) / 2 * f * (h[j, k] - h[j, kk]) / dlon *
+                dlat *
+                (true_dlon / dlon)
             flow[j, k] -= q
             flow[j, kk] += q
             if j < nlat
@@ -192,7 +205,7 @@ felsic crust, which does not founder) spreads to its four neighbours until no
 pixel exceeds the limit. Volumes are conserved; felsic crust moves with its
 share of the column. Returns the new total and felsic maps.
 """
-function collapse(h, felsic, s::Surface, area; passes=200)
+function collapse(h, felsic, s::Surface, area; passes=2000)
     h, felsic = copy(h), copy(felsic)
     nlat, nlon = size(h)
     limit = s.max_crust
@@ -216,4 +229,40 @@ function collapse(h, felsic, s::Surface, area; passes=200)
         end
     end
     (; h, felsic)
+end
+
+"""
+Smooth a map over an angular scale `sigma` (radians) by conservative
+diffusion (the area integral is kept): removes the mosaic of grid cells seen
+from the surface, which carry no information below their own size.
+"""
+function smooth_map(h, sigma, area)
+    nlat, nlon = size(h)
+    dlat = π / nlat
+    steps = max(1, ceil(Int, 2sigma^2 / dlat^2))
+    tau = sigma^2 / 2 / steps
+    h = copy(h)
+    for _ in 1:steps
+        flow = zeros(nlat, nlon)
+        for j in 1:nlat, k in 1:nlon
+            c = cos(pixel_latitude(j, nlat))
+            true_dlon = 2π * c / nlon
+            dlon = max(true_dlon, dlat)
+            kk = mod1(k + 1, nlon)
+            # Polar filter: no longitude step shorter than a latitude step.
+            q = (h[j, k] - h[j, kk]) / dlon * dlat * (true_dlon / dlon)
+            flow[j, k] -= q
+            flow[j, kk] += q
+            if j < nlat
+                q =
+                    (h[j, k] - h[j + 1, k]) / dlat *
+                    (2π * cos(pixel_latitude(j + 0.5, nlat)) / nlon)
+                flow[j, k] -= q
+                flow[j + 1, k] += q
+            end
+        end
+        unit = area ./ (sum(area) / (4π)) # pixel solid angles
+        h .+= tau .* flow ./ unit
+    end
+    h
 end

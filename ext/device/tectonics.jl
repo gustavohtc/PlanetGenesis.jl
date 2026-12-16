@@ -6,7 +6,7 @@
 # density profile is a gradient and is removed by the projection anyway).
 # Viscosity is floored at `convection_viscosity`: faster (molten) regions keep
 # mixing through the eddy diffusivity. Metal-rich cells (the core) do not take
-# part. Where liquid water exists, the lithosphere is weakened to
+# part (nor its boundary cells, above 10% metal). Where liquid water exists, the lithosphere is weakened to
 # `plate_viscosity` (a mobile lid); otherwise it stays a stagnant lid.
 #
 # Energy is carried as H - Γ (potential enthalpy), so rising material cools
@@ -15,6 +15,7 @@
 
 mutable struct TectonicState{A,C}
     thetabar::A # shell-mean potential temperature, per cell
+    basalt::A # basalt content (fertility left), relative to cells at the same radius
     ve::C # surface velocity east, cells per step
     vn::C # north
     theta::C # potential-temperature anomaly below the lid
@@ -33,6 +34,7 @@ function tectonic_state(backend, n, ::Type{F}) where {F}
     m() = KA.zeros(backend, F, 2n, 4n)
     TectonicState(
         KA.zeros(backend, F, n, n, n),
+        KA.zeros(backend, F, n, n, n),
         m(),
         m(),
         m(),
@@ -48,9 +50,10 @@ function tectonic_state(backend, n, ::Type{F}) where {F}
     )
 end
 
+@inline metal_fade(m) = (x = clamp(one(m) - m / oftype(m, 0.1), zero(m), one(m)); x * x)
+
 @inline function darcy_mobility(logeta, M, I, c, n, weaken)
     F = eltype(M)
-    @inbounds M[I] > F(0.5) && return c.wfloor
     @inbounds le = max(logeta[I], c.log_floor)
     if weaken
         x = cell_coord(I[1], n, F)
@@ -60,11 +63,14 @@ end
             le = min(le, c.log_plate)
         end
     end
-    max(c.scale * exp(-le), c.wfloor)
+    # The core and its boundary cells fade out smoothly with metal (none above
+    # 10%), so no cell switches on and off as its metal changes.
+    @inbounds f = metal_fade(M[I])
+    max(f * c.scale * exp(-le), c.wfloor)
 end
 
 @inline function darcy_axis!(
-    U, W, T, Gm, Tb, logeta, M, G, mask, c, n, omega2, weaken, I, ::Val{d}
+    U, W, T, Gm, Tb, B, logeta, M, G, mask, c, n, omega2, weaken, I, ::Val{d}
 ) where {d}
     F = eltype(T)
     J = shift(I, d, 1)
@@ -74,7 +80,10 @@ end
         a = darcy_mobility(logeta, M, I, c, n, weaken)
         b = darcy_mobility(logeta, M, J, c, n, weaken)
         w = 2a * b / (a + b)
-        anomaly = ((T[I] - Gm[I] - Tb[I]) + (T[J] - Gm[J] - Tb[J])) / 2
+        # Thermal buoyancy minus the weight of excess basalt (in kelvin of
+        # potential temperature, dimensionless).
+        anomaly =
+            ((T[I] - Gm[I] - Tb[I]) + (T[J] - Gm[J] - Tb[J])) / 2 - c.basalt * (B[I] + B[J]) / 2
         g = face_gravity(G, I, J, d, omega2, true)
         u = w * axis_coord(I[d], n, F) * anomaly * g
     end
@@ -83,10 +92,10 @@ end
 end
 
 @kernel function darcy_faces!(
-    U1, U2, U3, W1, W2, W3, T, Gm, Tb, logeta, M, G, mask, c, n, omega2, weaken
+    U1, U2, U3, W1, W2, W3, T, Gm, Tb, B, logeta, M, G, mask, c, n, omega2, weaken
 )
     I = @index(Global, Cartesian)
-    args = (T, Gm, Tb, logeta, M, G, mask, c, n, omega2, weaken, I)
+    args = (T, Gm, Tb, B, logeta, M, G, mask, c, n, omega2, weaken, I)
     darcy_axis!(U1, W1, args..., Val(1))
     darcy_axis!(U2, W2, args..., Val(2))
     darcy_axis!(U3, W3, args..., Val(3))
@@ -135,6 +144,58 @@ end
 
 convection_on(run) = !isnothing(run.phys.flow) && run.physics.planet.convection_length > 0
 
+@kernel function basalt_content!(B, D, M, mask, fertility)
+    I = @index(Global, Cartesian)
+    F = eltype(B)
+    @inbounds B[I] = mask[I] != 0x00 ? metal_fade(M[I]) * (fertility - D[I]) : zero(F)
+end
+
+@kernel function subtract_cells!(B, Bbar, mask)
+    I = @index(Global, Cartesian)
+    @inbounds mask[I] != 0x00 && (B[I] -= Bbar[I])
+end
+
+# Basalt content minus its mean over the cells at the same radius.
+function basalt_anomaly!(run)
+    t, v, s = run.phys.flow, run.phys.vol, run.s
+    F = float_type(run)
+    if isnothing(v)
+        fill!(t.basalt, zero(F))
+        return nothing
+    end
+    p = run.physics.planet
+    launch(run, basalt_content!, t.basalt, v.depleted, s.metal, run.mask, F(p.fertility))
+    launch(
+        run,
+        group_sums3!,
+        run.group_sum,
+        run.group_moment,
+        run.group_a,
+        t.basalt,
+        t.basalt,
+        t.basalt,
+        run.perm,
+        run.starts;
+        ndrange=run.groups,
+    )
+    sums = Float64.(Array(run.group_sum))
+    sizes = diff(Array(run.starts))
+    copyto!(run.group_a, F.(sums ./ max.(sizes, 1)))
+    launch(
+        run,
+        scatter_groups!,
+        run.tmp,
+        run.tmp,
+        run.group_a,
+        run.group_a,
+        run.perm,
+        run.starts;
+        ndrange=run.groups,
+    )
+    launch(run, subtract_cells!, t.basalt, run.tmp, run.mask)
+    nothing
+end
+
 "Darcy fluxes for this step, projected divergence-free; returns the substeps."
 function convection_faces!(run, dts)
     convection_on(run) || return 0
@@ -155,6 +216,7 @@ function convection_faces!(run, dts)
         run.starts;
         ndrange=run.groups,
     )
+    basalt_anomaly!(run)
     l = p.convection_length
     scale = l^2 * Float64(dts) / Float64(q.dx) * Float64(q.rho * q.alpha * q.gs * q.Ts)
     c = (;
@@ -163,6 +225,7 @@ function convection_faces!(run, dts)
         log_plate=F(log(p.plate_viscosity)),
         plate_depth=F(p.plate_thickness / p.radius),
         wfloor=F(scale * 1e-30),
+        basalt=F(p.basalt_density_excess / p.expansivity / Float64(q.Ts)),
     )
     v = ph.vol
     weaken = !isnothing(v) && v.ocean > 0
@@ -174,6 +237,7 @@ function convection_faces!(run, dts)
         s.T,
         ph.gamma,
         t.thetabar,
+        t.basalt,
         ph.logeta,
         s.metal,
         s.factor,
@@ -226,6 +290,7 @@ function convect_physical!(run)
     launch(run, shift_energy!, s.H, ph.gamma, run.mask, -one(F))
     fields = [s.H, s.metal, (x.mass for x in s.tracers)...]
     isnothing(ph.vol) || push!(fields, ph.vol.depleted)
+    push!(fields, ph.heat)
     for _ in 1:k, Q in fields
         advect_field!(run, Q, F(k))
     end
@@ -246,6 +311,8 @@ function surface_tectonics!(run, dt)
     vn = Float64.(Array(t.vn)) .* unit
     theta = Float64.(Array(t.theta)) .* Float64(ph.q.Ts)
     area = Float64.(Array(v.area))
+    # Top cells are a mosaic on the map: smooth over one cell.
+    ve, vn, theta = (PG.smooth_map(x, 2 / n, area) for x in (ve, vn, theta))
     h = Float64.(Array(v.crust))
     R = p.radius
     surf = p.surface

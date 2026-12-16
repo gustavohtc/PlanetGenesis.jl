@@ -140,6 +140,16 @@ Base.@kwdef struct PhysicalPlanet
     plate_viscosity::Float64 = 1.0e22 # Pa s, lithosphere weakened by water (mobile lid)
     plate_thickness::Float64 = 1.5e5 # m
     surface::Surface = Surface()
+    # Accretion heterogeneity: the planet grew from planetesimals of different
+    # make-up, so a random multiscale field (drawn from the configuration seed)
+    # varies heat-producing elements, fertility and volatiles by this relative
+    # standard deviation, and the initial temperature by `heterogeneity_temperature`.
+    heterogeneity::Float64 = 0.2
+    heterogeneity_temperature::Float64 = 100.0 # K
+    heterogeneity_wavelengths::Tuple{Float64,Float64} = (5.0e5, 1.3e7) # m
+    # Basalt (eclogite at depth) is denser than the peridotite around it; the
+    # residue of melt extraction is lighter. Δρ/ρ per unit basalt fraction.
+    basalt_density_excess::Float64 = 0.03
 end
 
 surface_gravity(p::PhysicalPlanet) = 4π / 3 * GRAVITATIONAL_CONSTANT * p.mean_density * p.radius
@@ -205,15 +215,58 @@ physical_config(p::PhysicalPlanet, resolution; seed=42, noise=0.01) = validate(
 )
 
 """
+    accretion_field(p, c)
+
+Random multiscale field on the cells, zero mean and unit standard deviation
+inside the planet: a sum of plane waves with random directions and phases and
+log-uniform wavelengths between `p.heterogeneity_wavelengths`, amplitude
+proportional to the wavelength (a red spectrum: large blobs carry small ones).
+Drawn from `c.seed`, so each seed is a different planet.
+"""
+function accretion_field(p::PhysicalPlanet, c::Config; waves=256)
+    rng = MersenneTwister(hash((c.seed, :accretion)))
+    n = c.resolution
+    lo, hi = p.heterogeneity_wavelengths
+    field = zeros(n, n, n)
+    x = [coord(i, n) * p.radius for i in 1:n]
+    for _ in 1:waves
+        lambda = exp(log(lo) + rand(rng) * (log(hi) - log(lo)))
+        d = randn(rng, 3)
+        k = 2π / lambda .* d ./ sqrt(sum(abs2, d))
+        phase = 2π * rand(rng)
+        for i in 1:n, j in 1:n, l in 1:n
+            field[i, j, l] += lambda * cos(k[1] * x[i] + k[2] * x[j] + k[3] * x[l] + phase)
+        end
+    end
+    mask = sphere_radius(n) .<= 1
+    inside = field[mask]
+    m, sd = sum(inside) / length(inside),
+    sqrt(sum(abs2, inside .- sum(inside) / length(inside)) / length(inside))
+    @. field = ifelse(mask, (field - m) / sd, 0.0)
+end
+
+"""
+Composition weight 1 + h ζ for the accretion field ζ, clipped at 0.2 and
+scaled to a silicate-weighted mean of one, so the bulk inventory is exact.
+"""
+function accretion_weight(p::PhysicalPlanet, zeta, metal, mask)
+    w = max.(1 .+ p.heterogeneity .* zeta, 0.2)
+    silicate = (1 .- metal) .* mask
+    w .* (sum(silicate) / sum(w .* silicate))
+end
+
+"""
 Undifferentiated initial state after accretion: the adiabat of
 `potential_temperature`, raised where needed to `superheat` above the
-silicate liquidus, so the whole planet starts molten.
+silicate liquidus, so the whole planet starts molten, plus the
+accretion temperature heterogeneity.
 """
 function physical_state(p::PhysicalPlanet, c::Config)
     s = initialize_volume(c)
     model = physical_interior(p)
     laws = physical_melting(p)
     Ts, Ps = p.temperature_scale, pressure_scale(p)
+    zeta = accretion_field(p, c)
     for _ in 1:3
         f = interior_fields(s, c, model)
         for i in eachindex(s.mask)
@@ -222,8 +275,42 @@ function physical_state(p::PhysicalPlanet, c::Config)
             m = s.metal[i]
             gamma = ((1 - m) * p.silicate_adiabat + m * p.metal_adiabat) * Ps / Ts
             liquid = melt_onset(laws.silicate, P) + p.silicate.width / Ts + p.superheat / Ts
-            s.temperature[i] = max(p.potential_temperature / Ts + gamma * P, liquid)
+            hot = p.heterogeneity_temperature / Ts * zeta[i]
+            s.temperature[i] = max(p.potential_temperature / Ts + gamma * P + hot, liquid)
         end
     end
     s
+end
+
+"""
+    surface_weights(mask)
+
+Area of the planet's true spherical surface above each cell, in units of a cell
+face: uniform points on the unit sphere are traced inward to the first cell
+inside. Unlike counting exposed voxel faces (whose total is ~1.5 times the
+sphere's area and which follows the staircase of the cube), every direction
+gets the same area, so surface cooling carries no imprint of the grid.
+"""
+function surface_weights(mask::AbstractArray{Bool,3}; samples=64)
+    n = size(mask, 1)
+    N = samples * n^2
+    w = zeros(size(mask))
+    face = (2 / n)^2
+    golden = π * (3 - sqrt(5))
+    index(x) = clamp(floor(Int, (x + 1) * n / 2) + 1, 1, n)
+    for m in 0:(N - 1)
+        z = 1 - (2m + 1) / N
+        rho = sqrt(1 - z^2)
+        d = (rho * cos(golden * m), rho * sin(golden * m), z)
+        r = 1.0
+        while r > 0
+            I = CartesianIndex(index(r * d[1]), index(r * d[2]), index(r * d[3]))
+            if mask[I]
+                w[I] += 4π / N / face
+                break
+            end
+            r -= 1 / (4n)
+        end
+    end
+    w
 end

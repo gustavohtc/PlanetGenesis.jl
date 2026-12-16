@@ -148,3 +148,13 @@ end
     @test sum(c.h .* area) ≈ sum(h .* area)
     @test sum(c.felsic .* area) ≈ sum(felsic .* area)
 end
+
+@testset "Map smoothing" begin
+    area = map_areas(16, 32, 1.0)
+    h = zeros(16, 32)
+    h[8, 5] = 1.0
+    s = smooth_map(h, 0.2, area)
+    @test sum(s .* area) ≈ sum(h .* area)
+    @test maximum(s) < 1 && count(>(1e-3), s) > 4
+    @test smooth_map(fill(2.0, 16, 32), 0.2, area) ≈ fill(2.0, 16, 32)
+end

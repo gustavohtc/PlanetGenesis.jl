@@ -20,6 +20,7 @@ mutable struct PhysicalFields{A,Q}
     shell_eddy::Vector{Float64} # m²/s per radial shell, relaxed between steps
     vol::Any # Volatiles, or nothing without volatile species
     flow::Any # TectonicState, or nothing without resolved convection
+    heat::A # heat-producing elements relative to the mean (accretion heterogeneity)
 end
 
 physical_constants(p::PG.PhysicalPlanet, n, ::Type{F}) where {F} = (;
@@ -60,6 +61,13 @@ physical_constants(p::PG.PhysicalPlanet, n, ::Type{F}) where {F} = (;
     ),
     floor=F(1e-12),
 )
+
+@kernel function add_weighted_heat!(H, M, X, mask, q)
+    I = @index(Global, Cartesian)
+    @inbounds if mask[I] != 0x00
+        H[I] += q * X[I] * (one(q) - M[I])
+    end
+end
 
 @inline smooth_step(x, w) = (one(x) + tanh(x / w)) / 2
 
@@ -364,7 +372,7 @@ function shell_eddy!(run)
     )
 end
 
-function physical_fields(run_backend, n, p::PG.PhysicalPlanet, ::Type{F}) where {F}
+function physical_fields(run_backend, n, p::PG.PhysicalPlanet, weight, ::Type{F}) where {F}
     z() = KA.zeros(run_backend, F, n, n, n)
     PhysicalFields(
         z(),
@@ -380,6 +388,7 @@ function physical_fields(run_backend, n, p::PG.PhysicalPlanet, ::Type{F}) where 
         zeros(n ÷ 2),
         nothing, # volatiles are attached by device_run, which owns the metal field
         p.convection_length > 0 ? tectonic_state(run_backend, n, F) : nothing,
+        (a = z(); copyto!(a, F.(weight)); a),
     )
 end
 
@@ -529,7 +538,7 @@ function physical_step!(run, limit)
         end
     end
     heat = radiogenic_heat(run, dt)
-    heat != 0 && launch(run, add_silicate_heat!, s.H, s.metal, mask, F(heat))
+    heat != 0 && launch(run, add_weighted_heat!, s.H, s.metal, ph.heat, mask, F(heat))
     decay!(run, s; energy=true, dt)
     pipe = volatiles!(run, dt)
     equilibrate!(run, s)
@@ -537,9 +546,14 @@ function physical_step!(run, limit)
     # Adaptive step: bound the largest change of temperature and metal.
     change_T = Float64(mapreduce((a, b) -> abs(a - b), max, s.T, ph.old_T))
     change_M = Float64(mapreduce((a, b) -> abs(a - b), max, s.metal, ph.old_M))
-    ratio = min(run.target_T / max(change_T, 1e-12), run.target_M / max(change_M, 1e-12))
-    # Keep the mantle flow within ~8 substeps.
-    convection_on(run) && (ratio = min(ratio, 6.4 / max(ph.flow.peak, 1e-12)))
+    limits = (
+        temperature=run.target_T / max(change_T, 1e-12),
+        metal=run.target_M / max(change_M, 1e-12),
+        # Keep the mantle flow within ~8 substeps.
+        flow=convection_on(run) ? 6.4 / max(ph.flow.peak, 1e-12) : Inf,
+    )
+    ratio = minimum(limits)
+    limiter = keys(limits)[argmin(collect(limits))]
     if dt == run.dt
         run.dt = clamp(dt * clamp(ratio, 0.5, 1.3), run.dt_min, run.dt_max)
     end
@@ -547,5 +561,7 @@ function physical_step!(run, limit)
     seconds = dt * PG.SECONDS_PER_YEAR
     flow = loss * Float64(q.C) * Float64(q.Ts) * Float64(q.dx)^3 / seconds
     climate_update!(run, dt, flow + pipe)
-    (; dt, heat_flow=flow + pipe, heat_pipe=pipe, change_T, change_M)
+    # Where the temperature changed most (for diagnosing small steps).
+    hottest = Tuple(argmax(abs.(Array(s.T) .- Array(ph.old_T))))
+    (; dt, heat_flow=flow + pipe, heat_pipe=pipe, change_T, change_M, limiter, hottest)
 end

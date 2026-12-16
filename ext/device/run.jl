@@ -273,6 +273,12 @@ function PG.device_run(
         physical,
     )
     W = ntuple(_ -> zeros_dev(), 3)
+    # Accretion heterogeneity drawn from the seed (physical mode).
+    weight = if isnothing(physical)
+        nothing
+    else
+        PG.accretion_weight(physical, PG.accretion_field(physical, c), s.metal, s.mask)
+    end
     run = DeviceRun(
         backend,
         n,
@@ -320,7 +326,7 @@ function PG.device_run(
         thermal_solver,
         1,
         Dict{Symbol,Int}(),
-        isnothing(physical) ? nothing : physical_fields(backend, n, physical, F),
+        isnothing(physical) ? nothing : physical_fields(backend, n, physical, weight, F),
         Float64(dt_min),
         Float64(dt_max),
         Float64(target_temperature),
@@ -330,9 +336,13 @@ function PG.device_run(
         mg = run.thermal_multigrid
         launch(run, conduction_setup!, mg.levels[1].W..., run.exposed, mask, run.params, n)
     end
+    if !isnothing(physical)
+        # Surface losses through the true spherical area above each top cell.
+        copyto!(run.exposed, F.(PG.surface_weights(s.mask)))
+    end
     if !isnothing(physical) && !isempty(physical.volatiles)
         # Volatile masses ride the silicate counterflow of segregation as tracers.
-        v = volatile_state(backend, n, physical, planet.metal, F)
+        v = volatile_state(backend, n, physical, planet.metal, weight, F)
         run.phys.vol = v
         for a in v.conc
             push!(planet.tracers, DeviceTracer(a, zeros_dev(), F(1e-6), one(F)))

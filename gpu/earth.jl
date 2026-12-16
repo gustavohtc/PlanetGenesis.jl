@@ -1,6 +1,6 @@
 # Calibrated thermal and chemical evolution of an Earth-like planet over
 # 4.5 billion years on the device (PhysicalPlanet, time in years).
-# Usage: ./gpu/julia gpu/earth.jl OUTPUT [resolution] [snapshots]
+# Usage: ./gpu/julia gpu/earth.jl OUTPUT [resolution] [snapshots] [seed]
 using PlanetGenesis, TOML, Metal, KernelAbstractions
 
 # Radial diagnostics from a host state (pressure without rotation).
@@ -34,11 +34,11 @@ function earth_metrics(p, c, s)
     )
 end
 
-function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
+function run_earth(dir; resolution=64, snapshots=40, seed=42, backend=MetalBackend())
     ispath(dir) && error("choose a new directory")
     mkpath(joinpath(dir, "snapshots"))
     p = PhysicalPlanet()
-    c = physical_config(p, resolution)
+    c = physical_config(p, resolution; seed)
     # Files read by examples/view_volume.jl.
     open(
         io -> TOML.print(io, Dict(string(k) => getfield(c, k) for k in fieldnames(Config))),
@@ -76,6 +76,24 @@ function run_earth(dir; resolution=64, snapshots=40, backend=MetalBackend())
                 r = device_step!(run; limit=target - run.time)
                 flow, pipe, dt = r.heat_flow, r.heat_pipe, r.dt
                 steps += 1
+                if steps % 1000 == 0 # progress, and what bounds the step
+                    rr = sqrt(sum(abs2, (2 .* r.hottest .- 1 .- resolution) ./ resolution))
+                    println(
+                        "  … passo ",
+                        steps,
+                        "  t=",
+                        round(run.time; sigdigits=3),
+                        " anos  dt=",
+                        round(dt; sigdigits=2),
+                        "  limite=",
+                        r.limiter,
+                        "  célula ",
+                        r.hottest,
+                        " r=",
+                        round(rr; digits=2),
+                    )
+                    flush(stdout)
+                end
             end
             f = device_fetch(run)
             a = f.state
@@ -179,5 +197,6 @@ if abspath(PROGRAM_FILE) == (@__FILE__)
     dir = ARGS[1]
     resolution = length(ARGS) >= 2 ? parse(Int, ARGS[2]) : 64
     snapshots = length(ARGS) >= 3 ? parse(Int, ARGS[3]) : 40
-    run_earth(dir; resolution, snapshots)
+    seed = length(ARGS) >= 4 ? parse(Int, ARGS[4]) : 42 # each seed is a different planet
+    run_earth(dir; resolution, snapshots, seed)
 end

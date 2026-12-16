@@ -7,6 +7,7 @@ export PhysicalPlanet, PhysicalCurve, Isotope, physical_config, physical_state
 export physical_melting, physical_interior, physical_isotopes, pressure_scale, surface_gravity
 export Climate, faint_sun, saturation_pressure, outgoing, surface_temperature, water_split
 export weathering_rate, recycling_rate, xuv_flux, escape_rate
+export accretion_field, accretion_weight, surface_weights
 export Surface,
     map_areas,
     map_divergence,
@@ -15,7 +16,8 @@ export Surface,
     sea_level,
     erode,
     differentiate,
-    collapse
+    collapse,
+    smooth_map
 export metal_volume_fraction, SECONDS_PER_YEAR, Volatile, surface_pressure, degassed_mass
 export snapshot_name, snapshot_files, migrate_legacy, StorageError
 export save_checkpoint, load_checkpoint, TraceField, step_traced!

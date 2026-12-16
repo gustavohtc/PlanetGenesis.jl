@@ -590,3 +590,57 @@ Limitações:
 - a capacidade térmica é uniforme (o núcleo interno sai grande demais);
 - a fertilidade devolvida pela crosta delaminada é espalhada uniformemente no
   manto raso.
+
+## Sorteio e quebra da simetria da grade
+
+O relevo das Etapas D e E era simétrico. O mapa tinha correlação 1,00 consigo
+mesmo espelhado ou girado em 90°, ainda 0,96 aos 147 milhões de anos, e duas
+sementes geravam o mesmo planeta. O modo físico não tinha sorteio efetivo: o
+ruído inicial era apagado no oceano de magma, e o padrão vinha da geometria da
+grade cúbica. Correções:
+
+- **Heterogeneidade de acreção** (`accretion_field`). É um campo aleatório 3D
+  multiescala, sorteado pela semente da configuração: ondas de 500 a 13 000 km,
+  com espectro vermelho. Ele varia em ±20% os elementos radioativos, a
+  fertilidade e os voláteis, e em ±100 K a temperatura inicial. O inventário
+  total é exato.
+- **Empuxo composicional.** O basalto (eclogito) é 3% mais denso que o
+  peridotito e o resíduo esgotado é mais leve. Essa composição não é apagada
+  pela mistura térmica do oceano de magma, então leva o sorteio até a
+  convecção.
+- **Resfriamento pela área real da esfera** (`surface_weights`). Antes contava
+  faces de voxel expostas, cujo total era 1,5 vez a área da esfera e seguia os
+  degraus do cubo.
+- **Crosta nova relativa às células do mesmo raio**, com a fração média por
+  coluna e o corte de densidade suavizado. O perfil radial de fusão, resolvido
+  por poucos voxels, deixa de imprimir a grade no mapa.
+- **Suavização na escala de uma célula** (difusão conservativa com filtro
+  polar) da crosta nova, das velocidades e das anomalias térmicas sob a
+  superfície.
+
+Em 32³, aos 300 milhões de anos, a simetria caiu para 0,2–0,35. Duas sementes
+agora geram planetas diferentes (correlação de 0,42 entre os mapas). Para
+outro planeta: `./gpu/julia gpu/earth.jl SAÍDA 64 40 SEMENTE`.
+
+Semente 42 em 32³, até 4,5 bilhões de anos (330 s na GPU):
+
+| Idade | Terra | Relevo (km) | Simetria N-S / 90° / L-O |
+|---|---|---|---|
+| 10 Ma | 41% | −5,1 a 4,2 | 0,79 / 0,75 / 0,76 |
+| 100 Ma | 44% | −4,3 a 8,7 | 0,44 / 0,47 / 0,42 |
+| 1 Ga | 40% | −4,2 a 10,6 | 0,26 / 0,29 / 0,29 |
+| 4,5 Ga | 50% | −5,6 a 9,7 | 0,49 / 0,45 / 0,48 |
+
+Ajustes de estabilidade necessários para o planeta mais irregular:
+
+- Células com metal (a fronteira núcleo-manto) saem da convecção do manto
+  aos poucos (`metal_fade`, nenhuma acima de 10% de metal). Uma única célula
+  mista, fundida e convectando, encolhia o passo de tempo de 100 mil para
+  algumas centenas de anos.
+- A divergência do mapa passou para volumes finitos, sem singularidade nos
+  polos. O transporte da crosta usa subpassos que limitam a variação de
+  espessura a 20% por subpasso. O colapso faz até 2000 passagens.
+- O nível do mar é calculado exatamente: o terreno é ordenado e o volume é
+  linear por partes. Antes era uma bisseção de 60 iterações.
+- O `gpu/earth.jl` registra a cada 1000 passos qual critério limitou o passo
+  de tempo e em que célula.
