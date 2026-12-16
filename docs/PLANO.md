@@ -265,6 +265,115 @@ Os prazos são estimativas de planejamento anteriores, não compromisso ou crono
 
 Total indicativo: 34 semanas sequenciais, altamente incerto. A transição 2D→3D deve ocorrer gradualmente, preferencialmente antes de tornar a mecânica muito dependente do plano; 2D não demonstra tectônica planetária 3D. Validar malha 64³ antes de ampliar para 128³/256³. O primeiro protótipo entregue implementa parte da fase 1 e uma heurística de segregação, não convecção física.
 
+### 9.1 Ordem de execução após as etapas A–E (16/12/2026)
+
+Esta ordem orienta as próximas entregas e prevalece sobre a sequência estimada
+na tabela anterior. Cada caixa corresponde a uma issue. P0 trata da validade
+dos resultados, P1 do custo computacional, P2 da dinâmica regional e P3 da
+integração do visualizador. Registrar o progresso em [PROGRESSO.md](PROGRESSO.md).
+
+A referência inicial é o commit `6a66ddc`. Aos 4,5 bilhões de anos, com
+semente 42, a passagem de 32³ para 64³ mudou a terra emersa de 26% para 72%
+e a crosta média de 11 para 53 km. O tempo registrado passou de 105 para
+3.326 segundos. São resultados de referência para investigação, sem obrigação
+de reproduzir a geografia terrestre. Reavaliar após as mudanças locais de
+convecção e denudação, isolando o efeito de cada uma.
+
+Em toda entrega, registrar versão, parâmetros, semente, hardware e tempo
+simulado. Rodar os testes afetados e as suítes CPU e GPU quando aplicáveis.
+Comparar com um caso de controle e salvar, desde F, mapas ou cortes com a
+mesma escala e idade. Justificar tolerâncias antes de avaliar cada mudança.
+
+#### F · P0 · Tornar os resultados comparáveis entre malhas
+
+A produção de crosta afeta o relevo, a água e o calor. Validar esse acoplamento
+antes de introduzir células de tamanhos diferentes no mesmo planeta.
+
+- [ ] **F1 — Automatizar a comparação entre resoluções.** Executar 32³, 48³ e
+  64³ com semente 42 e pelo menos duas outras sementes, parâmetros físicos
+  idênticos e saídas nas mesmas idades até 4,5 bilhões de anos. Repetir um
+  caso com passo máximo reduzido à metade. Entregar curvas de fluxo térmico,
+  fusão, núcleo líquido, crosta, área emersa e água, separando a variação por
+  semente, malha e passo. Medir tempo por milhão de anos e memória de pico.
+- [ ] **F2 — Auditar os balanços e o limite da crosta.** Usar F1 para
+  localizar em qual operação a espessura ultrapassa 70 km (72,905 km no
+  último registro de 64³). Medir antes e depois de colapso, erosão e deposição.
+  Adicionar regressão longa e um caso mínimo. Se o teto for rígido, redistribuir
+  o excesso conservando volume e composição. Se for um limiar físico, documentar
+  a relaxação e adequar o teste. Verificar resíduos acumulados de massa,
+  energia, água e carbono, incluindo fontes, perdas e transferências internas.
+- [ ] **F3 — Calcular fusão rasa pela estrutura térmica da litosfera.**
+  Após F1 e F2, estimar a base da placa fria pelo perfil de temperatura e
+  pressão. Integrar a fusão na coluna por profundidade física. Testar uma
+  coluna fria e outra ascendente em várias malhas. Aprovar quando o erro
+  frente à coluna fina diminuir com refinamento e os balanços fecharem.
+  Repetir F1 e documentar qualquer divergência global remanescente.
+
+#### G · P1 · Acelerar a evolução com resolução adaptativa
+
+Depende da validação em F. O indicador principal é o tempo de execução para
+a mesma idade e qualidade física. Contar também transferências CPU–GPU,
+sincronização, redistribuição de blocos e gravação de resultados.
+
+- [ ] **G1 — Medir o custo por processo e testar passos locais.** Manter
+  um relógio comum e sincronizar os fluxos nas fronteiras de cada intervalo.
+  Subdividir o passo onde a estabilidade exigir. Comparar com passo uniforme
+  fino e demonstrar ganho líquido sem deriva dos balanços ou da idade final.
+- [ ] **G2 — Implementar um nível de refinamento por blocos.** Após G1,
+  seguir a seção 5. Começar com uma interface fixa e testar difusão e
+  transporte através dela nos dois sentidos. Comparar massa, energia e erro
+  com uma malha fina uniforme antes de mover os blocos.
+- [ ] **G3 — Direcionar detalhe para regiões ativas.** Após G2, priorizar
+  litosfera, gradientes, frentes de fusão e limites de placas. Permitir
+  refinamento profundo quando necessário. Medir o custo de refinar e agregar.
+  Só ativar por padrão se superar a referência uniforme em tempo total com
+  erro dentro das tolerâncias de F e memória dentro do orçamento da seção 5.
+
+#### H · P2 · Fazer a ruptura das placas responder às tensões
+
+Depende de F e da validação das interfaces em G2. Usar os movimentos atuais
+como controle para distinguir fratura física de artefatos da malha.
+
+- [ ] **H1 — Modelar resistência, tensão e dano na litosfera.** Testar
+  compressão, extensão e cisalhamento, incluindo um caso abaixo do limiar de
+  ruptura. Verificar se o resultado persiste ao girar a malha e variar o passo.
+- [ ] **H2 — Registrar falhas, eventos sísmicos e vulcanismo.** Após H1,
+  associar eventos à queda de tensão e à disponibilidade de magma. Registrar
+  posição, idade e energia liberada. Verificar o orçamento de energia e volume
+  de magma e comparar mapas de eventos com os de deformação. Distinguir
+  eventos parametrizados de ondas sísmicas resolvidas.
+
+#### I · P2 · Ligar clima, água e transformação do relevo
+
+Usar a erosão e a denudação existentes como controle. Iniciar I1 após F2
+com relevo fixo. Integrar o relevo dinâmico após H1.
+
+- [ ] **I1 — Resolver drenagem, bacias e transporte de sedimentos.**
+  Encaminhar escoamento e sedimentos até lagos ou oceanos. Testar bacia
+  fechada, saída ao mar e travessia da longitude zero. Conferir água e volume
+  de rocha entre origem e depósito, sem duplicar a denudação existente.
+- [ ] **I2 — Acoplar precipitação, oceanos e gelo regional.** Após I1,
+  distribuir umidade e calor, testar congelamento e degelo e comparar médias
+  com o clima global. Fechar água e energia durante um ciclo completo.
+- [ ] **I3 — Rastrear concentração mineral.** Após I1 e H2, acompanhar um
+  elemento traçador da fonte magmática à deposição. Conferir o inventário
+  total e mostrar a concentração em mapa antes de ampliar a química.
+
+#### J · P3 · Integrar a exploração visual e a comparação de execuções
+
+Os diagnósticos visuais acompanham todas as etapas. Integrar a interface
+progressivamente quando os campos de cada módulo estiverem disponíveis.
+
+- [ ] **J1 — Sincronizar globo, cortes e séries temporais.** Usar os dados
+  de F1. Selecionar uma idade e inspecionar temperatura, composição, relevo
+  e água na mesma posição. Conferir os valores contra o snapshot salvo e
+  navegar sem recalcular a simulação.
+- [ ] **J2 — Comparar planetas e inspecionar refinamento e eventos.**
+  Após J1, G3 e H2, exibir duas execuções na mesma idade, com unidades,
+  escalas comuns, níveis de malha e eventos. Exportar imagem ou vídeo com
+  configuração e semente. Testar idades ausentes sem apresentar um quadro
+  aproximado como se fosse exato.
+
 ## 10. Verificação, validação e avaliação da emergência
 
 ### 10.1 Invariantes e testes
