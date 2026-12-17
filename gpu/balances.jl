@@ -100,11 +100,12 @@ function timeline_svg(path, time, panels; title="", width=760, panel_height=170,
     height = top + length(panels) * (panel_height + gap)
     t0, t1 = extrema(time)
     x(t) = left + (t - t0) / (t1 - t0) * (width - left - right)
-    fmt(v) = if abs(v) >= 1e4 || (abs(v) < 1e-2 && v != 0)
-        string(round(v; sigdigits=3))
-    else
-        string(round(v; digits=3))
-    end
+    fmt(v) =
+        if abs(v) >= 1e4 || (abs(v) < 1e-2 && v != 0)
+            string(round(v; sigdigits=3))
+        else
+            string(round(v; digits=3))
+        end
     io = IOBuffer()
     println(
         io,
@@ -152,7 +153,8 @@ function timeline_svg(path, time, panels; title="", width=760, panel_height=170,
     path
 end
 
-# Liquid core, core–mantle and surface flows, and the cumulative energy
+# Liquid core, core–mantle and surface flows, the core's eddy diffusivity
+# and the cumulative energy
 # residual against the cumulative surface loss, from a steps CSV.
 function balance_timeline(csv, svg; title=basename(csv), logtime=false)
     d = read_table(csv)
@@ -160,21 +162,23 @@ function balance_timeline(csv, svg; title=basename(csv), logtime=false)
     shown = logtime ? log10.(t) : t
     dt = Float64.(d[:dt]) .* PlanetGenesis.SECONDS_PER_YEAR
     lost = cumsum(Float64.(d[:surface_loss_W]) .* dt)
+    tw(w) = log10(max(Float64(w) / 1e12, 1.0))
     timeline_svg(
         svg,
         shown,
         [
             ("núcleo", [("fração líquida do núcleo", Float64.(d[:liquid_core]), "#1f77b4")]),
             (
-                "fluxos (TW)",
+                "fluxos, log10(TW) (abaixo de 1 TW: 0)",
                 [
-                    (
-                        "núcleo → manto (lado do núcleo)",
-                        Float64.(d[:core_out_W]) ./ 1e12,
-                        "#d62728",
-                    ),
-                    ("perda na superfície", Float64.(d[:surface_loss_W]) ./ 1e12, "#2ca02c"),
+                    ("núcleo → manto (total)", tw.(d[:core_out_W]), "#d62728"),
+                    ("núcleo → manto (condução molecular)", tw.(d[:core_conductive_W]), "#ff7f0e"),
+                    ("perda na superfície", tw.(d[:surface_loss_W]), "#2ca02c"),
                 ],
+            ),
+            (
+                "difusividade turbulenta média no núcleo, log10(m²/s)",
+                [("núcleo", log10.(max.(Float64.(d[:core_eddy_m2s]), 1e-12)), "#8c564b")],
             ),
             (
                 "resíduo de energia acumulado / perda acumulada",
