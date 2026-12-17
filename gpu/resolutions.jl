@@ -512,15 +512,6 @@ function effect_sizes(dir)
     end
 end
 
-"One case in this process: rows to `cases/NAME.csv`, written only when done."
-function campaign_case(dir, n, seed, variant)
-    info = TOML.parsefile(joinpath(dir, "parameters.toml"))
-    rows = compare_case(n, seed, variant; ages=Float64.(info["ages"]), maps=joinpath(dir, "maps"))
-    name = case_name(n, seed, variant)
-    write_rows(joinpath(dir, "cases", name * ".part"), rows)
-    mv(joinpath(dir, "cases", name * ".part"), joinpath(dir, "cases", name * ".csv"); force=true)
-end
-
 "Merge the finished cases into `comparison.csv` and summarize them."
 function merge_campaign(dir)
     files = sort(filter(endswith(".csv"), readdir(joinpath(dir, "cases"); join=true)))
@@ -533,47 +524,156 @@ function merge_campaign(dir)
     isempty(files) || (summarize_comparison(dir); step_effect(dir); effect_sizes(dir))
 end
 
-"""
-Long comparison: every case in its own Julia process (so the peak memory is
-per case), coarse grids first. Finished cases are skipped, so an interrupted
-campaign resumes where it stopped.
-"""
-function run_campaign(dir, resolutions, seeds, variants, ages)
-    mkpath(joinpath(dir, "cases"))
-    mkpath(joinpath(dir, "maps"))
-    params = joinpath(dir, "parameters.toml")
-    info = Dict(
-        "ages" => ages,
-        "resolutions" => resolutions,
-        "seeds" => seeds,
-        "variants" => Dict(
-            name => Dict(string(k) => string(x) for (k, x) in pairs(VARIANTS[name])) for
-            name in variants
-        ),
-        "commit" => readchomp(`git -C $(@__DIR__) rev-parse --short HEAD`),
-        "dirty" => !isempty(readchomp(`git -C $(@__DIR__) status --porcelain`)),
+# Where and with what a case ran: the code, the machine and the switches.
+function environment()
+    git(args...) = readchomp(`git -C $(@__DIR__) $args`)
+    Dict(
+        "commit" => git("rev-parse", "--short", "HEAD"),
+        "dirty" => !isempty(git("status", "--porcelain")),
         "julia" => string(VERSION),
         "hardware" => Sys.cpu_info()[1].model,
         "device" => String(Metal.device().name),
     )
-    if isfile(params)
-        old = TOML.parsefile(params)
-        old["ages"] == ages || error("$dir was started with other ages")
-    else
-        open(io -> TOML.print(io, info), params, "w")
+end
+
+"The switches of a variant as recorded in TOML (values as strings)."
+variant_record(name) = Dict(string(k) => string(x) for (k, x) in pairs(VARIANTS[name]))
+
+"""
+The configuration a case must share with the campaign to be reused: grid,
+seed, variant switches and output ages.
+"""
+case_config(n, seed, variant, ages) = Dict(
+    "resolution" => n,
+    "seed" => seed,
+    "variant" => variant,
+    "switches" => variant_record(variant),
+    "ages" => Float64.(ages),
+)
+
+"""
+Write a finished case: rows to `cases/NAME.csv` and its provenance (the
+configuration, the environment and the wall time) to `cases/NAME.toml`.
+The CSV appears last, so a case counts as done only when both exist.
+"""
+function write_case(dir, n, seed, variant, ages, rows; wall=NaN)
+    name = case_name(n, seed, variant)
+    record = merge(
+        case_config(n, seed, variant, ages),
+        environment(),
+        Dict("wall_seconds" => wall, "finished" => string(Base.Libc.strftime(time()))),
+    )
+    open(io -> TOML.print(io, record), joinpath(dir, "cases", name * ".toml"), "w")
+    write_rows(joinpath(dir, "cases", name * ".part"), rows)
+    mv(joinpath(dir, "cases", name * ".part"), joinpath(dir, "cases", name * ".csv"); force=true)
+end
+
+"One case in this process (`--case`): run it and write it with its record."
+function campaign_case(dir, n, seed, variant)
+    info = TOML.parsefile(joinpath(dir, "parameters.toml"))
+    ages = Float64.(info["ages"])
+    started = time()
+    rows = compare_case(n, seed, variant; ages, maps=joinpath(dir, "maps"))
+    write_case(dir, n, seed, variant, ages, rows; wall=time() - started)
+end
+
+"Run one case in a new Julia process; true when it finished."
+function spawn_case(dir, n, seed, variant)
+    cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) $(@__FILE__) --case $dir $n $seed $variant`
+    success(pipeline(cmd; stdout=stdout, stderr=stderr))
+end
+
+"""
+Whether a finished case can be reused by this campaign. A case with a
+record must match grid, seed, switches and ages; a case without one (runs
+before records existed) is reused and reported as legacy.
+"""
+function check_case(dir, n, seed, variant, ages)
+    name = case_name(n, seed, variant)
+    path = joinpath(dir, "cases", name * ".toml")
+    isfile(path) || return :legacy
+    record = TOML.parsefile(path)
+    want = case_config(n, seed, variant, ages)
+    for (k, v) in want
+        got = get(record, k, nothing)
+        k == "ages" && (got = isnothing(got) ? got : Float64.(got))
+        got == v || error("$name foi rodado com outra configuração ($k: $got ≠ $v)")
     end
+    :recorded
+end
+
+"""
+Long comparison: every case in its own Julia process (so the peak memory is
+per case), coarse grids first. Each call is a batch, appended to
+`parameters.toml` with its grids, seeds, variants and environment.
+
+Resuming or extending checks compatibility: the ages must be those the
+campaign started with, a variant already recorded must keep its switches,
+and a finished case is reused only if its record matches (see
+`check_case`). `runner(dir, n, seed, variant)` runs one case (a new process
+by default). Failed cases are listed at the end and returned.
+"""
+function run_campaign(dir, resolutions, seeds, variants, ages; runner=spawn_case)
+    mkpath(joinpath(dir, "cases"))
+    mkpath(joinpath(dir, "maps"))
+    params = joinpath(dir, "parameters.toml")
+    info = if isfile(params)
+        TOML.parsefile(params)
+    else
+        Dict{String,Any}("ages" => Float64.(ages), "variants" => Dict{String,Any}())
+    end
+    Float64.(info["ages"]) == Float64.(ages) || error("$dir foi iniciado com outras idades")
+    known = get!(info, "variants", Dict{String,Any}())
+    for v in variants
+        if haskey(known, v)
+            known[v] == variant_record(v) || error(
+                "a variante $v mudou desde o início da campanha: $(known[v]) ≠ $(variant_record(v))",
+            )
+        else
+            known[v] = variant_record(v)
+        end
+    end
+    batches = get!(info, "batches", Any[])
+    push!(
+        batches,
+        merge(
+            environment(),
+            Dict(
+                "resolutions" => resolutions,
+                "seeds" => seeds,
+                "variants" => variants,
+                "started" => string(Base.Libc.strftime(time())),
+            ),
+        ),
+    )
+    open(io -> TOML.print(io, info), params, "w")
+    failed = String[]
+    legacy = String[]
     for n in resolutions, variant in variants, seed in seeds
         name = case_name(n, seed, variant)
-        isfile(joinpath(dir, "cases", name * ".csv")) && continue
+        if isfile(joinpath(dir, "cases", name * ".csv"))
+            check_case(dir, n, seed, variant, ages) === :legacy && push!(legacy, name)
+            continue
+        end
         started = time()
-        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) $(@__FILE__) --case $dir $n $seed $variant`
-        ok = success(pipeline(cmd; stdout=stdout, stderr=stderr))
+        ok = runner(dir, n, seed, variant)
+        ok && !isfile(joinpath(dir, "cases", name * ".csv")) && (ok = false)
+        ok || push!(failed, name)
         println(
             name, ok ? " concluído em " : " FALHOU após ", round(time() - started; digits=1), " s"
         )
         flush(stdout)
         merge_campaign(dir)
     end
+    isempty(legacy) ||
+        println("reaproveitados sem registro (lote anterior aos registros): ", join(legacy, ", "))
+    if isempty(failed)
+        println("campanha concluída sem falhas")
+    else
+        println("FALHARAM ", length(failed), " casos: ", join(failed, ", "))
+    end
+    flush(stdout)
+    failed
 end
 
 if abspath(PROGRAM_FILE) == (@__FILE__)
@@ -588,14 +688,14 @@ if abspath(PROGRAM_FILE) == (@__FILE__)
         merge_campaign(ARGS[2])
         exit()
     elseif ARGS[1] == "--campaign"
-        run_campaign(
+        failed = run_campaign(
             ARGS[2],
             parse.(Int, list(ARGS[3])),
             parse.(Int, list(ARGS[4])),
             list(ARGS[5]),
             AGE_SETS[length(ARGS) >= 6 ? ARGS[6] : "long"],
         )
-        exit()
+        exit(isempty(failed) ? 0 : 1)
     end
     dir = ARGS[1]
     resolutions = length(ARGS) >= 2 ? parse.(Int, list(ARGS[2])) : [24, 32]

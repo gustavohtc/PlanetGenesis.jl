@@ -806,8 +806,7 @@ cada caso em um processo separado.
 ## F1 — Campanha longa entre resoluções (issue #1, entrega final)
 
 **Execução.** `--campaign` roda cada caso num processo Julia próprio, então
-memória e tempo são por caso. Casos já concluídos são pulados, e
-`--merge` junta os casos e refaz os resumos:
+memória e tempo são por caso. `--merge` junta os casos e refaz os resumos:
 
 ```
 ./gpu/julia gpu/resolutions.jl --campaign OUT 32 42,7,1234 control,short_step long
@@ -816,11 +815,52 @@ memória e tempo são por caso. Casos já concluídos são pulados, e
 ```
 
 Idades: 10³, 10⁵, 10⁶, 10⁷, 10⁸, 3·10⁸, 10⁹, 2·10⁹, 3·10⁹ e 4,5·10⁹ anos.
-Os 39 casos rodaram no commit `4159b14`/`63e831f`, sem mudança de física
-desde então (o rebase deu `696f2d6`/`79a006c`). Hardware: Apple M5 Pro,
-Metal Float32, Julia 1.13.3. São 17,5 h de parede no total, com 390 mapas
-de elevação em escala comum. `parameters.toml` registra o commit, o
-hardware e as chaves.
+
+**Registros e retomada** (revisão do PR #16):
+
+- Cada caso grava `cases/NOME.toml` junto do CSV. O registro traz malha,
+  semente, chaves da variante, idades, commit, `dirty`, Julia, hardware,
+  dispositivo, tempo de parede e hora de término. O CSV é escrito por
+  último, então só um caso com os dois arquivos conta como concluído.
+- Cada chamada de `--campaign` é um lote e fica em `[[batches]]` no
+  `parameters.toml`, com malhas, sementes, variantes e ambiente.
+- Retomar ou estender recusa configuração divergente:
+  - as idades precisam ser as do início;
+  - uma variante já registrada precisa manter as mesmas chaves;
+  - um caso concluído só é reaproveitado se o registro dele coincidir.
+
+  Casos sem registro, anteriores a esta mudança, são reaproveitados e
+  listados como legado.
+- Ao fim, a campanha lista os casos que falharam e sai com código 1 se
+  houver algum. Um processo que termina sem gravar o CSV também conta como
+  falha.
+- O teste "Campaign records, resume, extension and failures" cobre criação,
+  retomada sem nova execução, extensão com nova malha e nova variante,
+  recusa de idades, chaves e registro divergentes, caso legado e falha
+  sinalizada com continuação.
+
+**Proveniência dos lotes já executados.** Os 39 casos rodaram antes dos
+registros. Eles foram reconstruídos sem repetir a campanha
+(`cases/*.toml`, com `recorded = "retroativo"`) a partir do log, da hora de
+término de cada CSV e do histórico do git:
+
+- **Lote 1** (16/12, 21:01): 32³ × `control` e `short_step`, commit
+  `4159b14`.
+- **Lote 2** (16/12, 21:18 a 17/12, 14:35): 32³, 48³ e 64³ × `control`,
+  `convection`, `collapse` e `convection_denudation`.
+  - Até 16/12 23:02, os casos rodaram com `4159b14`.
+  - Depois, cada processo novo carregou `gpu/resolutions.jl` de `63e831f`,
+    que só acrescentou a análise `step_effect`.
+- `src/` e `ext/` são idênticos de `4159b14` a `90bc876`, então a física de
+  todos os casos é a mesma. A árvore estava limpa. Depois do rebase sobre a
+  `main`, `4159b14` e `63e831f` correspondem a `696f2d6` e `79a006c`.
+- Hardware: Apple M5 Pro, Metal Float32, Julia 1.13.3.
+- Total: 17,5 h de parede, com 390 mapas de elevação em escala comum.
+- Os 39 registros passam pela validação nova: retomar os dois lotes não
+  roda nenhum caso.
+- `64_7_convection_denudation` e `64_1234_convection_denudation` dividiram
+  a GPU com os testes da G1 (`shared_gpu = true`). O tempo de parede desses
+  dois casos não é comparável; os resultados físicos não são afetados.
 
 Arquivos gerados em `OUT`:
 
@@ -845,10 +885,12 @@ Arquivos gerados em `OUT`:
 |---|---|---|---|---|---|
 | 32³ | 2 | 2 | 3 | 3 | 4 |
 | 48³ | 13 | 10 | 14 | 14 | — |
-| 64³ | 35 | 17 | 146 (115–297) | 51 (31–63) | — |
+| 64³ | 35 | 17 | 146 (115–297) | 63\* | — |
 
-Memória do dispositivo, pela amostra final de `currentAllocatedSize`: 13 MB
-em 32³, 36 MB em 48³ e 80 MB em 64³. O `maxrss` do processo fica em 1,3 a
+\* Só a semente 42. As outras duas dividiram a GPU com os testes da G1.
+
+Memória do dispositivo (`device_peak_MB`, o máximo de `currentAllocatedSize`
+amostrado a cada passo): 13 MB em 32³, 36 MB em 48³ e 80 MB em 64³. O `maxrss` do processo fica em 1,3 a
 1,6 GB, quase todo do Julia e da compilação. O perfil da G1 (`docs/g1`)
 mostra que, em 64³, o colapso `:relax` no host chega a 50% do tempo do
 controle e cresce quando a crosta encosta no teto.
@@ -876,8 +918,8 @@ Conclusões:
   no intervalo, contra ~1 500 no anterior. Isso acontece em todas as
   sementes e variantes, exceto em duas das três sementes da convecção pura.
   Não acontece em 32³ nem em 64³. Em 64³ o núcleo solidifica devagar, só
-  depois de 2 Ga. O evento é tratado como suspeita de defeito numérico, a
-  auditar na F2 com o balanço de energia e o fluxo na fronteira
+  depois de 2 Ga. A hipótese é um defeito numérico dependente da malha, a
+  verificar na F2 com o balanço de energia e o fluxo na fronteira
   núcleo–manto.
 - **O peso relativo de cada efeito.** Com `effect_sizes.csv`, no controle e
   relativo à média de 32³:
@@ -896,9 +938,11 @@ Conclusões:
     H₂O** (3 casos cada, até 8%): passam de 5%, com sinal variando por semente.
   - **Fora do piso `dt_min`**: 28 dos 31 casos.
 
-  Reduzir o passo não reduz o erro nessas métricas de superfície. Elas
-  dependem da trajetória: limiares de colapso, erosão e nível do mar.
-  O piso `dt_min` só age até 10⁶ anos (81 pares marcados).
+  O `step_effect` mede a sensibilidade a reduzir os alvos à metade, não o
+  erro real de discretização no tempo, que exigiria uma sequência de passos.
+  A hipótese, a verificar na F2, é que as métricas de superfície dependem
+  da trajetória (limiares de colapso, erosão e nível do mar). O piso
+  `dt_min` só age até 10⁶ anos (81 pares marcados).
 - **Chave de convecção (`eddy_where_resolved=false`).** O efeito troca de
   sinal entre malhas. Em 32³ a crosta engrossa (12 → 45 km), e em 48³ e
   64³ afina (18,5 → 8,7 e 53,5 → 25,6 km). Em 64³ o núcleo fica líquido
@@ -912,3 +956,11 @@ Conclusões:
 - **Denudação** com convecção: em 64³, crosta de 7,0 contra 25,6 km e
   terra de 24 contra 38%. O efeito cresce com a idade e aparece depois de
   10⁹ anos.
+- **Terra emersa de 26% → 72% entre 32³ e 64³** (critério da #1). Vem do
+  crescimento tardio da crosta em 64³ (semente 42: 29 km em 10⁹, 43 km em
+  2·10⁹ e 54 km em 3·10⁹ anos), enquanto em 32³ ela fica em ~11 km. Em 10⁸
+  anos, 64³ tem menos terra (11% contra 31%). A terra acompanha a espessura
+  média pela isostasia. A fração fundida do manto é menor em 64³, mas ela
+  não mede a taxa de produção de crosta. A causa, no balanço entre
+  produção e destruição (diferenciação, subducção, delaminação, colapso,
+  erosão), fica como hipótese para o inventário por operação da F2.
