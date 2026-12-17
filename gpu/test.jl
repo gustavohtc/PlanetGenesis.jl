@@ -490,6 +490,115 @@ end
     @test rows[end].collapse_method === :sweep && !rows[end].eddy_where_resolved
 end
 
+# ---- F1 (#1): resumos e campanha
+
+@testset "Summary flags and effect sizes" begin
+    dir = mktempdir()
+    # Synthetic comparison: three grids, two seeds; the crust jumps on the
+    # middle grid (shrinking but opposite changes), the flow converges.
+    crust = Dict(32 => 10.0, 48 => 30.0, 64 => 25.0)
+    flow = Dict(32 => 100.0, 48 => 90.0, 64 => 88.0)
+    open(joinpath(dir, "comparison.csv"), "w") do io
+        println(io, join(COLUMNS, ','))
+        for n in (32, 48, 64), seed in (1, 2), variant in ("control", "short_step")
+            variant == "short_step" && n != 32 && continue
+            bump = (seed == 2 ? 0.1 : 0.0) + (variant == "short_step" ? 0.5 : 0.0)
+            row = Dict(k => "0" for k in COLUMNS)
+            row["resolution"], row["seed"], row["variant"], row["age"] = string(n),
+            string(seed), variant,
+            "1.0e8"
+            row["crust_mean_km"] = string(crust[n] + bump)
+            row["heat_flow_mean_TW"] = string(flow[n] + bump)
+            println(io, join((row[k] for k in COLUMNS), ','))
+        end
+    end
+    summarize_comparison(dir)
+    effect_sizes(dir)
+    lines = readlines(joinpath(dir, "summary.csv"))
+    header = split(lines[1], ',')
+    rows = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    get_(v, m) = only(r for r in rows if r["variant"] == v && r["metric"] == m)
+    c = get_("control", "crust_mean_km")
+    @test c["change_shrinks"] == "true" && c["same_direction"] == "false"
+    @test c["converging"] == "false" # the middle grid is an outlier
+    f = get_("control", "heat_flow_mean_TW")
+    @test f["converging"] == "true"
+    @test f["last_within_target"] == "true" # 2/88 < 5%
+    @test c["last_within_target"] == "false"
+    @test c["last_within_two_se"] in ("true", "false") # a flag, not a number
+    lines = readlines(joinpath(dir, "effect_sizes.csv"))
+    header = split(lines[1], ',')
+    e = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    ec = only(r for r in e if r["metric"] == "crust_mean_km")
+    @test parse(Float64, ec["step_rel"]) ≈ 0.5 / 10.05
+    @test parse(Float64, ec["grid_rel_32_48"]) ≈ 20 / 10.05
+    @test parse(Float64, ec["grid_rel_48_64"]) ≈ 5 / 10.05
+end
+
+@testset "Campaign records, resume, extension and failures" begin
+    dir = mktempdir()
+    ages = [1e3, 1e5]
+    calls = String[]
+    # A stand-in for the case process: rows and record as a real case writes them.
+    function fake(dir, n, seed, variant; fail=false)
+        push!(calls, case_name(n, seed, variant))
+        fail && return false
+        rows = map(ages) do age
+            values = Dict{Symbol,Any}(Symbol(k) => 0 for k in COLUMNS)
+            values[:resolution], values[:seed], values[:variant], values[:age] = n,
+            seed, variant,
+            age
+            NamedTuple{Tuple(Symbol.(COLUMNS))}(Tuple(values[Symbol(k)] for k in COLUMNS))
+        end
+        write_case(dir, n, seed, variant, ages, rows; wall=1.0)
+        true
+    end
+    @test isempty(run_campaign(dir, [16], [1, 2], ["control"], ages; runner=fake))
+    @test calls == ["16_1_control", "16_2_control"]
+    for name in calls
+        @test isfile(joinpath(dir, "cases", name * ".csv"))
+        r = TOML.parsefile(joinpath(dir, "cases", name * ".toml"))
+        @test r["variant"] == "control" && r["ages"] == ages && haskey(r, "commit")
+    end
+    info = TOML.parsefile(joinpath(dir, "parameters.toml"))
+    @test length(info["batches"]) == 1 && info["batches"][1]["resolutions"] == [16]
+    # Resume: nothing runs again.
+    empty!(calls)
+    @test isempty(run_campaign(dir, [16], [1, 2], ["control"], ages; runner=fake))
+    @test isempty(calls)
+    # Extension: a new grid and a new variant run; the finished cases do not.
+    @test isempty(run_campaign(dir, [16, 20], [1], ["control", "collapse"], ages; runner=fake))
+    @test sort(calls) == ["16_1_collapse", "20_1_collapse", "20_1_control"]
+    info = TOML.parsefile(joinpath(dir, "parameters.toml"))
+    @test length(info["batches"]) == 3
+    @test info["variants"]["collapse"] == Dict("collapse_method" => "sweep")
+    @test length(readlines(joinpath(dir, "comparison.csv"))) == 1 + 5length(ages)
+    # Divergent configurations are refused.
+    @test_throws ErrorException run_campaign(dir, [16], [1], ["control"], [1e3]; runner=fake)
+    info["variants"]["collapse"] = Dict("collapse_method" => "relax")
+    open(io -> TOML.print(io, info), joinpath(dir, "parameters.toml"), "w")
+    @test_throws ErrorException run_campaign(dir, [16], [1], ["collapse"], ages; runner=fake)
+    info["variants"]["collapse"] = Dict("collapse_method" => "sweep")
+    open(io -> TOML.print(io, info), joinpath(dir, "parameters.toml"), "w")
+    r = TOML.parsefile(joinpath(dir, "cases", "16_2_control.toml"))
+    r["ages"] = [1e3]
+    open(io -> TOML.print(io, r), joinpath(dir, "cases", "16_2_control.toml"), "w")
+    @test_throws ErrorException run_campaign(dir, [16], [2], ["control"], ages; runner=fake)
+    # A case without a record (before records existed) is reused as legacy.
+    rm(joinpath(dir, "cases", "16_2_control.toml"))
+    @test check_case(dir, 16, 2, "control", ages) === :legacy
+    # Failures are reported at the end and the other cases still run.
+    empty!(calls)
+    failed = run_campaign(
+        dir, [24], [1, 2], ["control"], ages; runner=(d, n, s, v) -> fake(d, n, s, v; fail=s == 1)
+    )
+    @test failed == ["24_1_control"]
+    @test calls == ["24_1_control", "24_2_control"]
+    @test !isfile(joinpath(dir, "cases", "24_1_control.csv"))
+end
+
+# ---- G1 (#4): sonda, hottest sob demanda e sobrecarga
+
 @testset "Probe and hottest on demand leave the physics unchanged" begin
     p = PhysicalPlanet()
     c = physical_config(p, 16; seed=42)
@@ -557,5 +666,5 @@ end
     @test all(r -> r.warm_steps > 0 && r.steps > 0 && r.wall_seconds > 0, rows)
     @test all(r -> r.identical, rows)
     @test rows[1].mode != rows[length(MODES) + 1].mode # order rotates
-    @test allequal(r.steps for r in rows)
+    @test allequal([r.steps for r in rows])
 end
