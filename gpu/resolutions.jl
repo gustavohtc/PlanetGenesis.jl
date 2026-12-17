@@ -400,6 +400,48 @@ function write_rows(path, rows)
     end
 end
 
+"""
+Effect of the time step: `short_step` against `control`, paired by grid and
+seed at each age. Writes `step_effect.csv` with the absolute and relative
+differences, whether |relative| exceeds `target` (5%), and whether the
+interval had steps held at the 1-year floor `dt_min` (there the shorter step
+could not be fully applied).
+"""
+function step_effect(dir; target=0.05)
+    lines = readlines(joinpath(dir, "comparison.csv"))
+    header = split(lines[1], ',')
+    rows = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    key(r) = (r["resolution"], r["seed"], r["age"])
+    control = Dict(key(r) => r for r in rows if r["variant"] == "control")
+    short = filter(r -> r["variant"] == "short_step" && haskey(control, key(r)), rows)
+    isempty(short) && return nothing
+    metrics = filter(m -> !(m in ("interval_seconds_per_Ma", "mean_dt")), SUMMARY_METRICS)
+    open(joinpath(dir, "step_effect.csv"), "w") do io
+        println(
+            io,
+            "resolution,seed,age,metric,control,short_step,difference,relative,exceeds_target,floor_steps_control,floor_steps_short,floor_affected",
+        )
+        for r in short, metric in metrics
+            c = control[key(r)]
+            x, y = parse(Float64, c[metric]), parse(Float64, r[metric])
+            relative = abs(x) > 1e-12 ? (y - x) / abs(x) : NaN
+            floors = (parse(Int, c["steps_dt_min"]), parse(Int, r["steps_dt_min"]))
+            fields = (
+                key(r)...,
+                metric,
+                x,
+                y,
+                y - x,
+                relative,
+                isfinite(relative) && abs(relative) > target,
+                floors...,
+                any(>(0), floors),
+            )
+            println(io, join(fields, ','))
+        end
+    end
+end
+
 "One case in this process: rows to `cases/NAME.csv`, written only when done."
 function campaign_case(dir, n, seed, variant)
     info = TOML.parsefile(joinpath(dir, "parameters.toml"))
@@ -418,7 +460,7 @@ function merge_campaign(dir)
             foreach(l -> println(io, l), readlines(f)[2:end])
         end
     end
-    isempty(files) || summarize_comparison(dir)
+    isempty(files) || (summarize_comparison(dir); step_effect(dir))
 end
 
 """
