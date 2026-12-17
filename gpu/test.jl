@@ -668,3 +668,130 @@ end
     @test rows[1].mode != rows[length(MODES) + 1].mode # order rotates
     @test allequal([r.steps for r in rows])
 end
+
+# ---- F2 (#2): balanços por operação
+# Tolerances: on the KernelAbstractions CPU backend in Float64 a conservative
+# operation changes a total of ~1e31 J (or ~1e21 m³) by rounding of the
+# per-cell updates, ~1e-16 per cell and ~1e-13 of the total over hundreds of
+# steps; 1e-9 leaves room while any missing term (a surface loss of ~1e-5 of
+# the energy per step, a sunk crust volume) is orders of magnitude larger.
+# Volatiles have the bisection tolerance of the equilibrium (1e-8, as in the
+# volatile budget test above).
+
+@testset "Ledger: closed planet with a core" begin
+    cpu = KernelAbstractions.CPU()
+    closed = PhysicalPlanet(;
+        emissivity=0.0, climate=nothing, isotopes=Isotope[], droplet_radius=0.0, diapir_radius=0.0
+    )
+    c = physical_config(closed, 16)
+    s = physical_state(closed, c)
+    # A metal core, hotter than the mantle, so heat crosses the boundary.
+    core = s.mask .& (s.radius .< 0.5)
+    s.metal[s.mask] .= ifelse.(core[s.mask], 1.0, 0.0)
+    s.temperature[core] .+= 0.1
+    run = device_run(cpu, s, c; eltype=Float64, physical=closed)
+    L = device_balance!(run)
+    for _ in 1:12
+        device_step!(run)
+    end
+    total = L.scratch[:first][:energy]
+    @test length(L.steps) == 12
+    # No segregation here: every energy row, segregation included, closes.
+    @test all(
+        r -> abs(r.residual) < 1e-9 * total, filter(r -> r.quantity == "energy", balance_table(L))
+    )
+    # The core–mantle transfer, from each side, with opposite signs. Each
+    # cell stores H ~ 1 to ~1e-16: a step's change of a region is known to
+    # ~1e-16 of the total energy per cell, so the comparisons are in joules
+    # against 1e-13 of the total (4096 cells), not relative to the flux.
+    for st in L.steps
+        seconds = st.dt * PlanetGenesis.SECONDS_PER_YEAR
+        close(a, b) = abs(a - b) * seconds < 1e-13 * total
+        @test st.core_out_W > 0
+        @test close(st.mantle_in_W, st.core_out_W)
+        @test close(st.conduct_core_W, -st.core_out_W)
+        # Closed: the mantle gains what the core loses, and the total cancels.
+        @test close(st.conduct_mantle_W, st.core_out_W)
+        @test close(st.conduct_core_W + st.conduct_mantle_W, 0.0)
+        @test abs(st.residual_J) < 1e-13 * total
+    end
+    @test L.change[:energy][:energy_core] < 0 # the core cooled
+end
+
+@testset "Ledger: Earth-like budgets and no double counting" begin
+    cpu = KernelAbstractions.CPU()
+    p = PhysicalPlanet()
+    c = physical_config(p, 16)
+    run = device_run(cpu, physical_state(p, c), c; eltype=Float64, physical=p)
+    L = device_balance!(run)
+    while run.time < 1e7
+        device_step!(run)
+    end
+    table = balance_table(L)
+    get_row(op, q) = only(r for r in table if r.operation == op && r.quantity == q)
+    E = L.scratch[:first][:energy]
+    # Energy: every operation with known sources closes (segregation is joint).
+    for r in table
+        r.quantity == "energy" && !isnan(r.residual) && @test abs(r.residual) < 1e-9 * E
+    end
+    @test isnan(get_row("segregation", "energy").residual)
+    @test get_row("energy.conduct", "energy").explained < 0 # surface loss
+    @test get_row("radiogenic", "energy").explained > 0
+    # Metal and volatiles are conserved by every operation (escape is a
+    # reservoir of the water inventory).
+    for r in table
+        r.quantity == "metal" && @test abs(r.relative) < 1e-12
+        r.quantity in ("H2O", "CO2", "N2") && @test abs(r.relative) < 1e-8
+    end
+    # The crust inventory: map + sunk - produced, per operation.
+    for r in table
+        r.quantity == "crust_inventory" &&
+            @test abs(r.residual) < 1e-9 * L.scratch[:start][:crust_produced]
+    end
+    # The surface step equals the sum of its stages (the map is followed
+    # through the stages; the step totals add top-level operations only).
+    stages = filter(k -> startswith(string(k), "surface."), collect(keys(L.change)))
+    @test !isempty(stages)
+    for q in (:crust, :H2O, :energy, :metal)
+        @test sum(L.change[k][q] for k in stages) ≈ L.change[:surface][q] atol =
+            1e-9 * max(abs(L.change[:surface][q]), 1.0)
+    end
+    @test sum(get(L.explained[k], :crust, 0.0) for k in stages) ≈ L.explained[:surface][:crust] rtol =
+        1e-9
+    @test L.explained[:surface][:crust] < 0 # crust sank
+    # Step records: the sum of the step changes is the sum of the top-level
+    # operations, and the core–mantle transfer cancels between the sides.
+    tops = filter(k -> !occursin('.', string(k)), collect(keys(L.change)))
+    @test sum(s.metal_m3 for s in L.steps) ≈ sum(L.change[k][:metal] for k in tops) atol = 1e-3
+    @test sum(s.residual_J for s in L.steps) ≈ L.scratch[:cumulative]
+    @test abs(L.scratch[:cumulative]) < 1e-9 * E
+    @test all(
+        s -> abs(s.mantle_in_W - s.core_out_W) * s.dt * PlanetGenesis.SECONDS_PER_YEAR < 1e-13 * E,
+        L.steps,
+    )
+    @test all(s -> 0 <= s.liquid_core <= 1, L.steps)
+end
+
+@testset "Ledger leaves the physics unchanged" begin
+    p = PhysicalPlanet()
+    c = physical_config(p, 16)
+    function trace(backend, F; ledger)
+        run = device_run(backend, physical_state(p, c), c; eltype=F, physical=p, dt=1.0)
+        L = ledger ? device_balance!(run) : nothing
+        steps = []
+        while run.time < 2e5
+            r = device_step!(run; limit=2e5 - run.time)
+            push!(steps, (r.dt, r.limiter, r.heat_flow))
+        end
+        f = device_fetch(run)
+        v = f.volatiles
+        (steps, (f.state.temperature, f.state.metal, v.crust, v.atmosphere, f.surface.elevation), L)
+    end
+    for (backend, F) in ((MetalBackend(), Float32), (KernelAbstractions.CPU(), Float64))
+        plain = trace(backend, F; ledger=false)
+        hooked = trace(backend, F; ledger=true)
+        @test hooked[1] == plain[1]
+        @test all(a == b for (a, b) in zip(hooked[2], plain[2]))
+        @test length(hooked[3].steps) == length(plain[1])
+    end
+end

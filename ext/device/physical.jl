@@ -448,34 +448,40 @@ function physical_step!(run, limit; hottest::Bool=true)
     # Backward Euler on the two-material energy.
     loss = operation(run, :energy) do
         p = run.params
-        launch(run, phase_energy!, s.H, s.T, s.phases[3], p.latent)
-        s.H .+= ph.source
-        X = run.excess
-        copyto!(X, s.T)
-        unit = merge(p, (; cooling=one(F)))
-        implicit_solve!(
-            run,
-            X,
-            (diag, rhs, x) -> launch(
+        # The energy from the temperatures (equal to the stored one up to
+        # the tolerance of the last equilibration).
+        operation(run, :enthalpy) do
+            launch(run, phase_energy!, s.H, s.T, s.phases[3], p.latent)
+        end
+        operation(run, :conduct) do
+            s.H .+= ph.source
+            X = run.excess
+            copyto!(X, s.T)
+            unit = merge(p, (; cooling=one(F)))
+            implicit_solve!(
                 run,
-                newton_phase_system!,
-                diag,
-                rhs,
-                x,
-                s.H,
-                s.pressure,
-                s.metal,
-                ph.cool,
-                mask,
-                unit,
-                run.physics.laws,
-            ),
-        )
-        launch(run, laplace!, run.tmp, X, W..., n)
-        launch(run, conduct_cells!, run.tmp2, s.H, run.tmp, X, ph.cool, mask, p.exterior)
-        copyto!(s.H, run.tmp2)
-        launch(run, heat_loss!, run.tmp, X, ph.cool, mask, p.exterior)
-        Float64(sum(run.tmp))
+                X,
+                (diag, rhs, x) -> launch(
+                    run,
+                    newton_phase_system!,
+                    diag,
+                    rhs,
+                    x,
+                    s.H,
+                    s.pressure,
+                    s.metal,
+                    ph.cool,
+                    mask,
+                    unit,
+                    run.physics.laws,
+                ),
+            )
+            launch(run, laplace!, run.tmp, X, W..., n)
+            launch(run, conduct_cells!, run.tmp2, s.H, run.tmp, X, ph.cool, mask, p.exterior)
+            copyto!(s.H, run.tmp2)
+            launch(run, heat_loss!, run.tmp, X, ph.cool, mask, p.exterior)
+            Float64(sum(run.tmp))
+        end
     end
     operation(() -> equilibrate!(run, s), run, :equilibrate)
     if convection_on(run) && ph.flow.substeps > 0

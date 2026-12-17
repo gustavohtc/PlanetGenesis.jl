@@ -68,6 +68,9 @@ both sides and two times are kept per operation:
 
 Nested operations are named `parent.child`; the parent includes them.
 `gap` collects device work queued outside any operation (hooks included).
+`result` holds the value the operation returned while its `:after` hooks
+run (`nothing` before), so a hook can read host-side results such as the
+crust maps of the surface stages.
 """
 mutable struct Probe
     timing::Bool
@@ -76,9 +79,10 @@ mutable struct Probe
     host::Dict{Symbol,Float64}
     wait::Dict{Symbol,Float64}
     calls::Dict{Symbol,Int}
+    result::Any
 end
 
-Probe(; timing::Bool=true) = Probe(timing, Any[], Symbol[], Dict(), Dict(), Dict())
+Probe(; timing::Bool=true) = Probe(timing, Any[], Symbol[], Dict(), Dict(), Dict(), nothing)
 
 "Clear the accumulated times (hooks and the timing switch stay)."
 function probe_reset!(p::Probe)
@@ -119,3 +123,104 @@ end
 Attach a `Probe` to a device run (or detach with `nothing`). Returns the probe.
 """
 function device_probe! end
+
+"""
+    Ledger
+
+Budgets of a physical device run, operation by operation (`device_balance!`).
+For each operation key (`parent.child` for nested ones) and quantity:
+
+- `change[key][quantity]`: accumulated change across the operation;
+- `explained[key][quantity]`: the part accounted for by a known source or
+  loss (surface loss, heat pipe, radiogenic heat, sunk crust, ...), or `NaN`
+  where the operation groups processes whose terms are not separated (its
+  `change` is then a joint balance);
+- `calls[key]`: number of calls.
+
+The residual of an operation is `change - explained`. Parents include their
+children: step totals add top-level operations only. `steps` holds one
+record per step (see `device_balance!`), and `exceed` the operations after
+which the crust map first went above `max_crust`.
+"""
+mutable struct Ledger
+    change::Dict{Symbol,Dict{Symbol,Float64}}
+    explained::Dict{Symbol,Dict{Symbol,Float64}}
+    calls::Dict{Symbol,Int}
+    steps::Vector{Any}
+    exceed::Dict{Symbol,Int}
+    scratch::Dict{Symbol,Any}
+end
+
+Ledger() = Ledger(Dict(), Dict(), Dict(), Any[], Dict(), Dict())
+
+"""
+    balance_table(ledger) -> Vector of (; operation, level, quantity, calls, change, explained, residual, relative)
+
+One row per operation and quantity with a budget, top-level operations
+first. `level` is 1 for top-level operations (step totals add these only)
+and 2 for their stages. `relative` is the residual over the quantity's total
+when the ledger started (energy: over the heat lost at the surface; crust
+and its inventory: over the crust produced so far).
+`explained` and `residual` are `NaN` for joint balances.
+"""
+function balance_table(L::Ledger)
+    start = get(L.scratch, :first, Dict{Symbol,Float64}())
+    lost = abs(get(get(L.explained, :energy, Dict{Symbol,Float64}()), :energy, 0.0))
+    produced = get(get(L.scratch, :start, Dict{Symbol,Float64}()), :crust_produced, 0.0)
+    rows = NamedTuple[]
+    keys_ = sort!(collect(keys(L.change)); by=k -> (occursin('.', string(k)), string(k)))
+    for k in keys_, (q, e) in sort!(collect(get(L.explained, k, Dict{Symbol,Float64}())); by=first)
+        haskey(L.change[k], q) || continue
+        c = L.change[k][q]
+        r = c - e
+        reference = if q === :energy
+            lost
+        elseif q in (:crust, :crust_inventory)
+            produced # the crust starts from nothing
+        else
+            abs(get(start, q, 0.0))
+        end
+        push!(
+            rows,
+            (;
+                operation=string(k),
+                level=occursin('.', string(k)) ? 2 : 1,
+                quantity=string(q),
+                calls=L.calls[k],
+                change=c,
+                explained=e,
+                residual=r,
+                relative=reference > 0 ? r / reference : NaN,
+            ),
+        )
+    end
+    rows
+end
+
+"""
+    device_balance!(run; every=1) -> Ledger
+
+Attach budget hooks to a physical device run (creating an untimed `Probe`
+if none is attached) and return the `Ledger` they fill. Each operation is
+measured before and after on the host, in Float64:
+
+- `energy`, `energy_core`, `energy_mantle` (J): two-material energy, split by
+  the cells with metal above one half at the start of the operation;
+- `metal`, `silicate` (m³);
+- per volatile species `X`: `X_mantle`, `X_atmosphere`, `X_crust`,
+  `X_escaped` and their sum `X` (kg; escape is a loss, kept as a reservoir);
+- `crust` (m³ of the map), `crust_produced` (cumulative extraction),
+  `crust_sunk` (subducted and delaminated) and `crust_inventory` =
+  `crust + crust_sunk - crust_produced`;
+- `fertile` (m³ of basalt the mantle can still yield) and `basalt` =
+  `fertile + crust`.
+
+The core–mantle transfer of the conduction stage is computed from the face
+weights and the solved temperatures, once as the core loses it and once as
+the mantle gains it (`steps[i].core_out`, `mantle_in`, W). The step records
+also hold the surface loss, heat pipe, radiogenic and segregation power (W),
+the liquid fraction of the core and the step's energy residual (J).
+`every` measures one step in `every` (the others run unhooked); the
+measurement itself never changes the state.
+"""
+function device_balance! end

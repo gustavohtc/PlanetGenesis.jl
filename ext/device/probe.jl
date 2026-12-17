@@ -32,9 +32,11 @@ function operation(f, run, name::Symbol)
             t3 = time_ns()
             PG.probe_add!(p, key, (t2 - t1) / 1e9, (t3 - t2) / 1e9)
         end
+        p.result = result
         for h in p.hooks
             h(run, key, :after)
         end
+        p.result = nothing
         result
     finally
         pop!(p.stack)
