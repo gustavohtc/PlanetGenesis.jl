@@ -4,14 +4,19 @@
 # Usage:
 #   ./gpu/julia gpu/profile.jl OUT n seed [variant] [ages]
 #       operations.csv: one row per interval and operation
-#       intervals.csv:  steps, wall time, output, compilation, memory per interval
+#       intervals.csv:  steps, wall time, output, total warm-up, memory per interval
 #   ./gpu/julia gpu/profile.jl --overhead OUT n seed variant age repeats
-#       overhead.csv: the same warm run with the probe off and on, alternated
+#       overhead.csv: the same warm run plain, with the probe and with the
+#       hottest cell on demand, order rotated between repeats
+#
+# `host_seconds` is the time until an operation returns; `sync_wait_seconds`
+# the wait in the synchronization after it. Device work overlaps the host
+# time, so the wait is not the total GPU time of the operation.
 #
 # Measure with the GPU free: other cases running at the same time distort
 # the clock. `ages` is a comma list in years (default 1e3,1e5,1e6,1e7,1e8).
 using PlanetGenesis, Metal, KernelAbstractions, Printf
-include("resolutions.jl") # variant_planet, earth_metrics
+isdefined(@__MODULE__, :variant_planet) || include("resolutions.jl") # variant_planet, earth_metrics
 
 const TRANSFERS = ("hottest", "surface.download", "surface.upload")
 
@@ -36,8 +41,9 @@ end
 
 function profile_case(dir, n, seed, variant; ages=[1e3, 1e5, 1e6, 1e7, 1e8], backend=MetalBackend())
     mkpath(dir)
-    # Compilation: a first run in this process, a few steps and one output,
-    # with the probe on so the instrumented paths compile too.
+    # Total warm-up: the first run in this process (state creation, compilation,
+    # a few steps and one output), with the probe on so the instrumented paths
+    # compile too.
     started = time_ns()
     p, c, warm = new_run(n, seed, variant; backend)
     device_probe!(warm, Probe())
@@ -45,7 +51,7 @@ function profile_case(dir, n, seed, variant; ages=[1e3, 1e5, 1e6, 1e7, 1e8], bac
         device_step!(warm)
     end
     earth_metrics(p, c, device_fetch(warm).state)
-    compile = (time_ns() - started) / 1e9
+    warmup = (time_ns() - started) / 1e9
     warm = nothing
     GC.gc()
 
@@ -55,12 +61,12 @@ function profile_case(dir, n, seed, variant; ages=[1e3, 1e5, 1e6, 1e7, 1e8], bac
     ops = open(joinpath(dir, "operations.csv"), "w")
     println(
         ops,
-        "resolution,seed,variant,age_from,age,steps,operation,calls,host_seconds,wait_seconds,seconds,seconds_per_step,share",
+        "resolution,seed,variant,age_from,age,steps,operation,calls,host_seconds,sync_wait_seconds,seconds,seconds_per_step,share",
     )
     ints = open(joinpath(dir, "intervals.csv"), "w")
     println(
         ints,
-        "resolution,seed,variant,age_from,age,steps,limiters,step_seconds,instrumented_seconds,untracked_seconds,host_seconds,wait_seconds,transfer_seconds,surface_host_seconds,output_seconds,compile_seconds,seconds_per_step,device_peak_MB,host_peak_MB",
+        "resolution,seed,variant,age_from,age,steps,limiters,step_seconds,instrumented_seconds,untracked_seconds,host_seconds,sync_wait_seconds,transfer_seconds,surface_host_seconds,output_seconds,warmup_seconds,seconds_per_step,device_allocated_MB_end,host_peak_MB",
     )
     from = 0.0
     for age in ages
@@ -103,7 +109,8 @@ function profile_case(dir, n, seed, variant; ages=[1e3, 1e5, 1e6, 1e7, 1e8], bac
             init=0.0,
         )
         lim = join(("$k=$v" for (k, v) in sort!(collect(limiters); by=first)), ' ')
-        peak = isnothing(dev) ? 0.0 : dev.currentAllocatedSize / 2^20
+        # a sample at the end of the interval, not a peak
+        allocated = isnothing(dev) ? 0.0 : dev.currentAllocatedSize / 2^20
         @printf(
             ints,
             "%d,%d,%s,%g,%g,%d,%s,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.3f,%.6g,%.1f,%.1f\n",
@@ -122,9 +129,9 @@ function profile_case(dir, n, seed, variant; ages=[1e3, 1e5, 1e6, 1e7, 1e8], bac
             transfer,
             surface_host,
             output,
-            compile,
+            warmup,
             step_seconds / steps,
-            peak,
+            allocated,
             Sys.maxrss() / 2^20
         )
         flush(ops)
@@ -148,50 +155,78 @@ function profile_case(dir, n, seed, variant; ages=[1e3, 1e5, 1e6, 1e7, 1e8], bac
     close(ints)
 end
 
+# Modes of the overhead comparison: the probe and the hottest-cell download.
+const MODES = (
+    (; name="plain", probe=false, hottest=true), # default behaviour
+    (; name="probe", probe=true, hottest=true),
+    (; name="on_demand", probe=false, hottest=false), # hottest not downloaded
+)
+
 """
-Wall time of the same warm run with the probe off and on, alternated, and
-whether both reach bit-identical fields.
+Wall time of the same warm run in each mode, repeated with the order rotated,
+and whether every mode reaches bit-identical fields. Each mode is warmed on a
+state of its own first. Returns the rows written to `overhead.csv`.
 """
 function overhead(dir, n, seed, variant, age, repeats; backend=MetalBackend())
     mkpath(dir)
-    p, c, warm = new_run(n, seed, variant; backend) # compile both paths
-    device_probe!(warm, Probe())
-    advance!(warm, min(age, 1e3))
-    device_probe!(warm, nothing)
-    advance!(warm, min(age, 2e3))
+    warm_steps = Dict{String,Int}()
+    for m in MODES # compile each path on an independent state
+        _, _, warm = new_run(n, seed, variant; backend)
+        m.probe && device_probe!(warm, Probe())
+        warm_steps[m.name], _ = advance!(warm, min(age, 1e3); m.hottest)
+    end
     reference = nothing
+    rows = NamedTuple[]
     open(joinpath(dir, "overhead.csv"), "w") do io
-        println(io, "resolution,seed,variant,age,repeat,probe,steps,wall_seconds,identical")
-        for k in 1:repeats, on in (false, true)
-            _, _, run = new_run(n, seed, variant; backend)
-            on && device_probe!(run, Probe())
-            GC.gc()
-            t0 = time_ns()
-            steps, _ = advance!(run, age)
-            wall = (time_ns() - t0) / 1e9
-            f = device_fetch(run)
-            fields = (f.state.temperature, f.state.metal, f.volatiles.crust)
-            isnothing(reference) && (reference = fields)
-            same = all(a == b for (a, b) in zip(fields, reference))
-            @printf(
-                io,
-                "%d,%d,%s,%g,%d,%s,%d,%.4f,%s\n",
-                n,
-                seed,
-                variant,
-                age,
-                k,
-                on,
-                steps,
-                wall,
-                same
-            )
-            flush(io)
-            println(
-                "  repetição ", k, " sonda=", on, ": ", round(wall; digits=2), " s, idêntico=", same
-            )
+        println(
+            io,
+            "resolution,seed,variant,age,repeat,order,mode,probe,hottest,warm_steps,steps,wall_seconds,identical",
+        )
+        for k in 1:repeats
+            order = circshift(collect(MODES), k - 1) # rotate who runs first
+            for (i, m) in enumerate(order)
+                _, _, run = new_run(n, seed, variant; backend)
+                m.probe && device_probe!(run, Probe())
+                GC.gc()
+                t0 = time_ns()
+                steps, _ = advance!(run, age; m.hottest)
+                wall = (time_ns() - t0) / 1e9
+                f = device_fetch(run)
+                fields = (f.state.temperature, f.state.metal, f.volatiles.crust)
+                isnothing(reference) && (reference = fields)
+                same = all(a == b for (a, b) in zip(fields, reference))
+                row = (;
+                    resolution=n,
+                    seed,
+                    variant,
+                    age,
+                    repeat=k,
+                    order=i,
+                    mode=m.name,
+                    probe=m.probe,
+                    hottest=m.hottest,
+                    warm_steps=warm_steps[m.name],
+                    steps,
+                    wall_seconds=wall,
+                    identical=same,
+                )
+                push!(rows, row)
+                println(io, join(values(row), ','))
+                flush(io)
+                println(
+                    "  repetição ",
+                    k,
+                    " ",
+                    m.name,
+                    ": ",
+                    round(wall; digits=2),
+                    " s, idêntico=",
+                    same,
+                )
+            end
         end
     end
+    rows
 end
 
 if abspath(PROGRAM_FILE) == (@__FILE__)

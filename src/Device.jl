@@ -62,7 +62,9 @@ both sides and two times are kept per operation:
 
 - `host`: until the operation returns: kernel launches, host work and the
   transfers it waits on;
-- `wait`: device work still queued when it returned.
+- `wait`: the synchronization wait after it returned, i.e. device work still
+  queued then. Device work overlaps the host time, so this is not the total
+  device time of the operation.
 
 Nested operations are named `parent.child`; the parent includes them.
 `gap` collects device work queued outside any operation (hooks included).

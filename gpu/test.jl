@@ -547,3 +547,15 @@ end
     device_probe!(run, nothing)
     device_step!(run)
 end
+
+@testset "Overhead comparison warms and advances every mode" begin
+    include(joinpath(@__DIR__, "profile.jl"))
+    # An age below the warm-up span: each mode still warms on its own state.
+    rows = overhead(mktempdir(), 16, 42, "control", 500.0, 2)
+    @test length(rows) == 2length(MODES)
+    @test Set(r.mode for r in rows) == Set(m.name for m in MODES)
+    @test all(r -> r.warm_steps > 0 && r.steps > 0 && r.wall_seconds > 0, rows)
+    @test all(r -> r.identical, rows)
+    @test rows[1].mode != rows[length(MODES) + 1].mode # order rotates
+    @test allequal(r.steps for r in rows)
+end
