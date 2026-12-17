@@ -339,7 +339,9 @@ function summarize_comparison(dir)
                 cols, ["paired_change_$(g)_$h", "paired_two_se_$(g)_$h", "paired_seeds_$(g)_$h"]
             )
         end
-        length(pairs_) >= 2 && push!(cols, "converging")
+        length(pairs_) >= 2 && append!(cols, ["change_shrinks", "same_direction", "converging"])
+        isempty(pairs_) ||
+            append!(cols, ["last_relative", "last_within_target", "last_within_two_se"])
         println(io, join(cols, ','))
         for variant in unique(getindex.(rows, "variant")),
             age in unique(getindex.(rows, "age")),
@@ -380,10 +382,28 @@ function summarize_comparison(dir)
                 m = isempty(d) ? NaN : sum(d) / length(d)
                 se = length(d) < 2 ? NaN : sqrt(sum(abs2, d .- m) / (length(d) - 1) / length(d))
                 append!(fields, [m, 2se, length(d)])
-                m
+                (m, 2se)
             end
-            # Converging: the change shrinks as the grid is refined.
-            length(paired) >= 2 && push!(fields, abs(paired[end]) < abs(paired[end - 1]))
+            # A shrinking change alone is not convergence: an anomalous middle
+            # grid makes both neighbouring changes large and of opposite sign.
+            # Converging asks for the same direction and a smaller change.
+            if length(paired) >= 2
+                last, previous = paired[end][1], paired[end - 1][1]
+                shrinks = abs(last) < abs(previous)
+                same = sign(last) == sign(previous) && last != 0
+                append!(fields, [shrinks, same, shrinks && same])
+            end
+            if !isempty(paired)
+                # The last refinement against the finest mean: within the 5%
+                # target, and within two standard errors of the seed spread.
+                last, two = paired[end]
+                finest = stats[end][1]
+                relative = abs(finest) > 1e-12 ? last / abs(finest) : NaN
+                append!(
+                    fields,
+                    Any[relative, isfinite(relative) && abs(relative) <= 0.05, abs(last) <= two],
+                )
+            end
             println(io, join(fields, ','))
         end
     end
@@ -442,6 +462,56 @@ function step_effect(dir; target=0.05)
     end
 end
 
+"""
+Sizes of the three effects per age and metric, relative to the control mean
+on the coarsest grid that has `short_step`: the spread between seeds (sd),
+the time step (mean |short_step − control| over seeds) and each grid
+refinement (mean |paired change|). Writes `effect_sizes.csv`.
+"""
+function effect_sizes(dir)
+    lines = readlines(joinpath(dir, "comparison.csv"))
+    header = split(lines[1], ',')
+    rows = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    num(r, k) = parse(Float64, r[k])
+    stepped = filter(r -> r["variant"] == "short_step", rows)
+    isempty(stepped) && return nothing
+    base = minimum(parse(Int, r["resolution"]) for r in stepped)
+    grids = sort(unique(parse.(Int, getindex.(rows, "resolution"))))
+    metrics = filter(m -> !(m in ("interval_seconds_per_Ma", "mean_dt")), SUMMARY_METRICS)
+    pick(variant, n, age) = Dict(
+        r["seed"] => r for
+        r in rows if r["variant"] == variant && r["resolution"] == string(n) && r["age"] == age
+    )
+    open(joinpath(dir, "effect_sizes.csv"), "w") do io
+        cols = ["age", "metric", "control_mean_$base", "seed_sd_rel", "step_rel"]
+        for i in 1:(length(grids) - 1)
+            push!(cols, "grid_rel_$(grids[i])_$(grids[i + 1])")
+        end
+        println(io, join(cols, ','))
+        for age in unique(getindex.(rows, "age")), metric in metrics
+            control = pick("control", base, age)
+            short = pick("short_step", base, age)
+            isempty(control) && continue
+            x = [num(r, metric) for r in values(control)]
+            m = sum(x) / length(x)
+            scale = abs(m) > 1e-12 ? abs(m) : NaN
+            sd = length(x) < 2 ? NaN : sqrt(sum(abs2, x .- m) / (length(x) - 1))
+            d = [
+                abs(num(short[k], metric) - num(c, metric)) for
+                (k, c) in control if haskey(short, k)
+            ]
+            step = isempty(d) ? NaN : sum(d) / length(d)
+            fields = Any[age, metric, m, sd / scale, step / scale]
+            for i in 1:(length(grids) - 1)
+                a, b = pick("control", grids[i], age), pick("control", grids[i + 1], age)
+                g = [abs(num(b[k], metric) - num(r, metric)) for (k, r) in a if haskey(b, k)]
+                push!(fields, isempty(g) ? NaN : sum(g) / length(g) / scale)
+            end
+            println(io, join(fields, ','))
+        end
+    end
+end
+
 "One case in this process: rows to `cases/NAME.csv`, written only when done."
 function campaign_case(dir, n, seed, variant)
     info = TOML.parsefile(joinpath(dir, "parameters.toml"))
@@ -460,7 +530,7 @@ function merge_campaign(dir)
             foreach(l -> println(io, l), readlines(f)[2:end])
         end
     end
-    isempty(files) || (summarize_comparison(dir); step_effect(dir))
+    isempty(files) || (summarize_comparison(dir); step_effect(dir); effect_sizes(dir))
 end
 
 """

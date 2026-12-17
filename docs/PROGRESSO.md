@@ -802,3 +802,113 @@ Conclusões até 10⁸ anos:
 do Julia e da compilação. Como os casos rodam no mesmo processo, os dois picos
 são cumulativos, não por caso. Para medir por caso na campanha longa, rodar
 cada caso em um processo separado.
+
+## F1 — Campanha longa entre resoluções (issue #1, entrega final)
+
+**Execução.** `--campaign` roda cada caso num processo Julia próprio, então
+memória e tempo são por caso. Casos já concluídos são pulados, e
+`--merge` junta os casos e refaz os resumos:
+
+```
+./gpu/julia gpu/resolutions.jl --campaign OUT 32 42,7,1234 control,short_step long
+./gpu/julia gpu/resolutions.jl --campaign OUT 32,48,64 42,7,1234 control,convection,collapse,convection_denudation long
+./gpu/julia gpu/resolutions.jl --merge OUT   # comparison, summary, step_effect, effect_sizes
+```
+
+Idades: 10³, 10⁵, 10⁶, 10⁷, 10⁸, 3·10⁸, 10⁹, 2·10⁹, 3·10⁹ e 4,5·10⁹ anos.
+Os 39 casos rodaram no commit `4159b14`/`63e831f`, sem mudança de física
+desde então (o rebase deu `696f2d6`/`79a006c`). Hardware: Apple M5 Pro,
+Metal Float32, Julia 1.13.3. São 17,5 h de parede no total, com 390 mapas
+de elevação em escala comum. `parameters.toml` registra o commit, o
+hardware e as chaves.
+
+Arquivos gerados em `OUT`:
+
+- `summary.csv`: média, dp e número de sementes por malha. Traz também as
+  diferenças pareadas por semente entre malhas consecutivas, com 2SE.
+  - `change_shrinks`: a última diferença é menor que a anterior.
+  - `same_direction`: as duas diferenças têm o mesmo sinal.
+  - `converging`: as duas condições juntas. Antes era só a primeira, e um
+    48³ anômalo fazia parecer convergência.
+  - `last_relative`, `last_within_target` (≤ 5%) e `last_within_two_se`.
+- `step_effect.csv`: `short_step` (alvos ÷2, `dt_max` 5·10⁶) contra o
+  controle, pareados por malha, semente e idade. Traz a diferença absoluta
+  e relativa, se passa da meta de 5% e se o intervalo teve passos no piso
+  `dt_min`.
+- `effect_sizes.csv`: por idade e métrica, relativos à média do controle
+  em 32³. São a dispersão entre sementes (dp), o efeito do passo
+  (|Δ| médio) e cada refinamento de malha (|Δ| pareado médio).
+
+**Custo por caso** (mediana de 3 sementes, minutos):
+
+| malha | controle | colapso | convecção | convecção+denudação | passo curto |
+|---|---|---|---|---|---|
+| 32³ | 2 | 2 | 3 | 3 | 4 |
+| 48³ | 13 | 10 | 14 | 14 | — |
+| 64³ | 35 | 17 | 146 (115–297) | 51 (31–63) | — |
+
+Memória do dispositivo, pela amostra final de `currentAllocatedSize`: 13 MB
+em 32³, 36 MB em 48³ e 80 MB em 64³. O `maxrss` do processo fica em 1,3 a
+1,6 GB, quase todo do Julia e da compilação. O perfil da G1 (`docs/g1`)
+mostra que, em 64³, o colapso `:relax` no host chega a 50% do tempo do
+controle e cresce quando a crosta encosta no teto.
+
+**Resultado aos 4,5 Ga** (média ± dp de 3 sementes):
+
+| variante | malha | crosta | terra | oceano | fluxo médio | núcleo líquido |
+|---|---|---|---|---|---|---|
+| controle | 32³ | 12,0 ± 1,2 km | 29 ± 2% | 0,95 km | 44,4 TW | 0,944 |
+| controle | 48³ | 18,5 ± 2,2 km | 29 ± 3% | 1,64 km | 25,9 TW | 0,000 |
+| controle | 64³ | 53,5 ± 0,3 km | 73 ± 0,4% | 2,43 km | 46,5 TW | 0,471 |
+| convecção | 32³ | 45,4 ± 1,2 km | 59 ± 1% | 3,32 km | 42,4 TW | 1,000 |
+| convecção | 48³ | 8,7 ± 1,6 km | 17 ± 4% | 1,34 km | 30,4 TW | 0,17 |
+| convecção | 64³ | 25,6 ± 5,5 km | 38 ± 7% | 1,43 km | 48,2 TW | 0,945 |
+
+Conclusões:
+
+- **Não há convergência entre 32³, 48³ e 64³.** No controle, a última
+  diferença (48 → 64) fica dentro de 5% em só 26 de 90 combinações de idade
+  e métrica, e `converging` vale em 23. Nenhuma métrica aos 4,5 Ga
+  converge. Até 10⁸ anos as malhas ainda divergem: o fluxo médio vai de 429
+  para 463 e 531 TW, e a terra emersa de 32% para 22% e 14%.
+- **48³ tem um evento próprio.** Entre 10⁸ e 3·10⁸ anos, o núcleo solidifica
+  de uma vez (de 0,998 para 0), com fluxo médio de ~1255 TW e ~10 700 passos
+  no intervalo, contra ~1 500 no anterior. Isso acontece em todas as
+  sementes e variantes, exceto em duas das três sementes da convecção pura.
+  Não acontece em 32³ nem em 64³. Em 64³ o núcleo solidifica devagar, só
+  depois de 2 Ga. O evento é tratado como suspeita de defeito numérico, a
+  auditar na F2 com o balanço de energia e o fluxo na fronteira
+  núcleo–manto.
+- **O peso relativo de cada efeito.** Com `effect_sizes.csv`, no controle e
+  relativo à média de 32³:
+  - **dispersão entre sementes**: 0,01–0,8% no fluxo e no núcleo; 3–10% na
+    crosta e na terra;
+  - **passo de tempo**: da mesma ordem que a dispersão (0,05–2% e 2–10%);
+  - **malha**: 3–290%.
+
+  A malha domina por uma a duas ordens de grandeza. A dispersão entre
+  sementes não serve de barra de erro do modelo.
+- **O passo de tempo atende a meta só em parte.** Nos 270 pares do
+  `step_effect` (32³, 3 sementes, 10 idades, 9 métricas), 31 passam de 5%.
+  - **Fluxo médio, núcleo líquido e fusão**: sempre abaixo de 2,1%. O fluxo
+    instantâneo passa uma vez (5,7%), num intervalo com piso.
+  - **Crosta e terra emersa** (12 casos cada, até 14% e 43%) e **oceano e
+    H₂O** (3 casos cada, até 8%): passam de 5%, com sinal variando por semente.
+  - **Fora do piso `dt_min`**: 28 dos 31 casos.
+
+  Reduzir o passo não reduz o erro nessas métricas de superfície. Elas
+  dependem da trajetória: limiares de colapso, erosão e nível do mar.
+  O piso `dt_min` só age até 10⁶ anos (81 pares marcados).
+- **Chave de convecção (`eddy_where_resolved=false`).** O efeito troca de
+  sinal entre malhas. Em 32³ a crosta engrossa (12 → 45 km), e em 48³ e
+  64³ afina (18,5 → 8,7 e 53,5 → 25,6 km). Em 64³ o núcleo fica líquido
+  por mais tempo (0,945 contra 0,471). Sem convergência, a F1 não sustenta
+  trocar o padrão. Recomendação: manter o controle e reavaliar depois da
+  F2, com o balanço de energia auditado e, se o custo permitir, 96³.
+- **Colapso `:sweep`.** Coincide com o controle em 32³ e 48³, e muda pouco
+  em 64³ (crosta 50,6 contra 53,5 km, terra 67 contra 73%). Custa metade do
+  tempo em 64³, onde o `:relax` domina o custo. A troca de padrão fica para
+  depois da F2.
+- **Denudação** com convecção: em 64³, crosta de 7,0 contra 25,6 km e
+  terra de 24 contra 38%. O efeito cresce com a idade e aparece depois de
+  10⁹ anos.

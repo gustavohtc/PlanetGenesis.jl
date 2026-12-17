@@ -489,3 +489,46 @@ end
     )
     @test rows[end].collapse_method === :sweep && !rows[end].eddy_where_resolved
 end
+
+@testset "Summary flags and effect sizes" begin
+    dir = mktempdir()
+    # Synthetic comparison: three grids, two seeds; the crust jumps on the
+    # middle grid (shrinking but opposite changes), the flow converges.
+    crust = Dict(32 => 10.0, 48 => 30.0, 64 => 25.0)
+    flow = Dict(32 => 100.0, 48 => 90.0, 64 => 88.0)
+    open(joinpath(dir, "comparison.csv"), "w") do io
+        println(io, join(COLUMNS, ','))
+        for n in (32, 48, 64), seed in (1, 2), variant in ("control", "short_step")
+            variant == "short_step" && n != 32 && continue
+            bump = (seed == 2 ? 0.1 : 0.0) + (variant == "short_step" ? 0.5 : 0.0)
+            row = Dict(k => "0" for k in COLUMNS)
+            row["resolution"], row["seed"], row["variant"], row["age"] = string(n),
+            string(seed), variant,
+            "1.0e8"
+            row["crust_mean_km"] = string(crust[n] + bump)
+            row["heat_flow_mean_TW"] = string(flow[n] + bump)
+            println(io, join((row[k] for k in COLUMNS), ','))
+        end
+    end
+    summarize_comparison(dir)
+    effect_sizes(dir)
+    lines = readlines(joinpath(dir, "summary.csv"))
+    header = split(lines[1], ',')
+    rows = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    get_(v, m) = only(r for r in rows if r["variant"] == v && r["metric"] == m)
+    c = get_("control", "crust_mean_km")
+    @test c["change_shrinks"] == "true" && c["same_direction"] == "false"
+    @test c["converging"] == "false" # the middle grid is an outlier
+    f = get_("control", "heat_flow_mean_TW")
+    @test f["converging"] == "true"
+    @test f["last_within_target"] == "true" # 2/88 < 5%
+    @test c["last_within_target"] == "false"
+    @test c["last_within_two_se"] in ("true", "false") # a flag, not a number
+    lines = readlines(joinpath(dir, "effect_sizes.csv"))
+    header = split(lines[1], ',')
+    e = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    ec = only(r for r in e if r["metric"] == "crust_mean_km")
+    @test parse(Float64, ec["step_rel"]) ≈ 0.5 / 10.05
+    @test parse(Float64, ec["grid_rel_32_48"]) ≈ 20 / 10.05
+    @test parse(Float64, ec["grid_rel_48_64"]) ≈ 5 / 10.05
+end
