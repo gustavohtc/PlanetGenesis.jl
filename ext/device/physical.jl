@@ -285,6 +285,11 @@ end
 # temperature (shell means), as in 1D magma-ocean models. Each interface uses
 # the smaller of the viscous and inertial limits. Geometric relaxation damps the lagged
 # feedback between diffusivity and gradient.
+function resolved_viscosity(run)
+    p = run.physics.planet
+    convection_on(run) && !p.eddy_where_resolved ? p.convection_viscosity : Inf
+end
+
 function shell_eddy!(run)
     ph, s, q = run.phys, run.s, run.phys.q
     F = float_type(run)
@@ -347,6 +352,13 @@ function shell_eddy!(run)
         l = R * minimum(abs(r - b) for b in edges)
         drive = alpha * g * excess
         interface[k + 1] = min(drive * l^4 / (18nu), l^2 * sqrt(drive / 16))
+        # Where the mantle flow is resolved (solid silicate at or above the
+        # Darcy viscosity floor) it carries the heat itself: an eddy flux on
+        # top would count convection twice and smear the plumes away.
+        resolved = resolved_viscosity(run)
+        if (m[k] + m[k + 1]) / 2 < 0.5 && nu * rho >= resolved
+            interface[k + 1] = 0.0
+        end
     end
     floor = 1e-12
     for k in 1:K
@@ -553,9 +565,24 @@ function physical_step!(run, limit)
         flow=convection_on(run) ? 6.4 / max(ph.flow.peak, 1e-12) : Inf,
     )
     ratio = minimum(limits)
+    # What sets the next step: the tightest process, unless the growth cap
+    # (×1.3 per step) or the bounds dt_min/dt_max bind first.
     limiter = keys(limits)[argmin(collect(limits))]
-    if dt == run.dt
-        run.dt = clamp(dt * clamp(ratio, 0.5, 1.3), run.dt_min, run.dt_max)
+    # A step cut short to land on a requested age (`limit`) leaves the
+    # adaptive candidate as it was: the next step resumes the same sequence.
+    truncated = dt < run.dt
+    if !truncated
+        proposed = dt * clamp(ratio, 0.5, 1.3)
+        run.dt = clamp(proposed, run.dt_min, run.dt_max)
+        limiter = if proposed >= run.dt_max
+            :dt_max
+        elseif proposed <= run.dt_min
+            :dt_min
+        elseif ratio > 1.3
+            :growth
+        else
+            limiter
+        end
     end
     run.time += dt
     seconds = dt * PG.SECONDS_PER_YEAR
@@ -563,5 +590,15 @@ function physical_step!(run, limit)
     climate_update!(run, dt, flow + pipe)
     # Where the temperature changed most (for diagnosing small steps).
     hottest = Tuple(argmax(abs.(Array(s.T) .- Array(ph.old_T))))
-    (; dt, heat_flow=flow + pipe, heat_pipe=pipe, change_T, change_M, limiter, hottest)
+    (;
+        dt,
+        heat_flow=flow + pipe,
+        heat_pipe=pipe,
+        change_T,
+        change_M,
+        limiter,
+        truncated,
+        candidate=run.dt,
+        hottest,
+    )
 end

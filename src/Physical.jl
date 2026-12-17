@@ -137,6 +137,9 @@ Base.@kwdef struct PhysicalPlanet
     # proxy, ℓ the `convection_length` (0 turns it off).
     convection_length::Float64 = 4.0e5 # m: plates move 2-5 cm/yr
     convection_viscosity::Float64 = 1.0e21 # Pa s floor: faster regions mix by eddies
+    # Eddy diffusivity also in solid mantle whose flow is resolved (true, the
+    # 6a66ddc control) or only where convection is not resolved (false).
+    eddy_where_resolved::Bool = true
     plate_viscosity::Float64 = 1.0e22 # Pa s, lithosphere weakened by water (mobile lid)
     plate_thickness::Float64 = 1.5e5 # m
     surface::Surface = Surface()

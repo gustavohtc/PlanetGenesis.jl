@@ -392,3 +392,100 @@ end
     @test maximum(f.volatiles.crust) <= p.surface.max_crust * (1 + 1e-6)
     @test sf.speed > 0
 end
+
+# Resolution comparison (issue #1): the control reproduces 6a66ddc at the
+# comparison ages, and every variant gives finite outputs at every age.
+include("resolutions.jl")
+@testset "Output ages cut the step, not the adaptive sequence" begin
+    p = PhysicalPlanet()
+    c = physical_config(p, 16; seed=42)
+    run = device_run(MetalBackend(), physical_state(p, c), c; physical=p, dt=1.0)
+    for _ in 1:20
+        r = device_step!(run)
+        @test !r.truncated && r.candidate == run.dt
+    end
+    candidate = run.dt
+    t0 = run.time
+    r = device_step!(run; limit=0.3candidate) # an output age inside this step
+    @test r.truncated
+    @test r.dt == 0.3candidate
+    @test run.time == t0 + 0.3candidate # lands on the age
+    @test run.dt == candidate # the candidate is not shrunk by the cut
+    r = device_step!(run)
+    @test !r.truncated && r.dt == candidate # the sequence resumes
+    @test r.limiter in (:temperature, :metal, :flow, :growth, :dt_max, :dt_min)
+    # A limit beyond the candidate does not cut the step.
+    r = device_step!(run; limit=10run.dt)
+    @test !r.truncated
+end
+
+@testset "Resolution comparison at 16³" begin
+    lines = filter(
+        l -> !startswith(l, '#'),
+        readlines(joinpath(@__DIR__, "reference", "control16_6a66ddc.csv")),
+    )
+    header = split(lines[1], ',')
+    reference = [Dict(zip(header, split(l, ','))) for l in lines[2:end]]
+    # Physical outputs that must reproduce. Tolerance: rtol 1e-5, ~100 Float32
+    # ulps, room for reassociated reductions but 3 orders below the spread
+    # between seeds (crust 58.7 vs 60.1 km, land 0.24 vs 0.20); absolute
+    # floor for quantities that start at zero (crust before the surface forms).
+    physical = [
+        "heat_flow_TW",
+        "mean_T",
+        "cmb_T",
+        "mantle_melt",
+        "liquid_core",
+        "magma_ocean_depth",
+        "crust_mean_km",
+        "crust_max_km",
+        "land_fraction",
+        "highest_km",
+        "deepest_km",
+        "ocean_km",
+        "H2O_bar",
+        "CO2_bar",
+        "regassed_ocean_km",
+        "escaped_ocean_km",
+    ]
+    for seed in (42, 7)
+        rows = compare_case(16, seed, "control")
+        ref = filter(r -> r["seed"] == string(seed), reference)
+        @test length(rows) == length(COMPARISON_AGES) == length(ref) # no missing output
+        @test [r.years for r in rows] ≈ COMPARISON_AGES rtol = 1e-9 # outputs on the ages
+        # Every number finite (denudation_time is Inf: switched off).
+        numbers(r) = (x for (k, x) in pairs(r) if x isa Real && k !== :denudation_time)
+        @test all(r -> all(isfinite, numbers(r)), rows)
+        # Each interval ends on its age: one cut step at most, and every
+        # step counted under exactly one limiter.
+        @test all(r -> r.steps_truncated <= 1, rows)
+        counted = [
+            r.steps_temperature +
+            r.steps_metal +
+            r.steps_flow +
+            r.steps_growth +
+            r.steps_dt_max +
+            r.steps_dt_min +
+            r.steps_truncated for r in rows
+        ]
+        @test sum(counted) == rows[end].steps == sum(r -> r.interval_steps, rows)
+        @test all(r -> r.heat_flow_mean_TW > 0 && r.mean_dt > 0, rows)
+        @test all(r -> r.collapse_stranded_km3 == 0, rows)
+        for (row, r) in zip(rows, ref), k in physical
+            x, y = getfield(row, Symbol(k)), parse(Float64, r[k])
+            ok = isapprox(x, y; rtol=1e-5, atol=1e-9)
+            ok || @info "control differs from 6a66ddc" seed row.age k x y
+            @test ok
+        end
+        @test all(
+            abs(row.steps - parse(Int, r["steps"])) <= 0.01 * row.steps for
+            (row, r) in zip(rows, ref)
+        )
+    end
+    rows = compare_case(16, 42, "all")
+    @test [r.years for r in rows] ≈ COMPARISON_AGES rtol = 1e-9
+    @test all(
+        r -> all(isfinite, (r.heat_flow_TW, r.crust_mean_km, r.land_fraction, r.ocean_km)), rows
+    )
+    @test rows[end].collapse_method === :sweep && !rows[end].eddy_where_resolved
+end

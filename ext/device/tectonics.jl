@@ -28,6 +28,7 @@ mutable struct TectonicState{A,C}
     speed::Float64 # rms surface speed, m/yr
     delaminated::Float64 # m³ of crust returned to the mantle (subducted and delaminated)
     felsic::Matrix{Float64} # m of continental crust (part of the crust map)
+    stranded::Float64 # m³ left above max_crust by the last collapse (no room in reach)
 end
 
 function tectonic_state(backend, n, ::Type{F}) where {F}
@@ -47,6 +48,7 @@ function tectonic_state(backend, n, ::Type{F}) where {F}
         0.0,
         0.0,
         zeros(2n, 4n),
+        0.0,
     )
 end
 
@@ -356,6 +358,7 @@ function surface_tectonics!(run, dt)
     d = PG.differentiate(b.h, b.felsic, surf, dt)
     c = PG.collapse(d.h, d.felsic, surf, area)
     h, felsic = c.h, c.felsic
+    t.stranded = c.stranded
     sunk = sum(d.sunk .* area) + sum(b.sunk .* area)
     t.delaminated += sunk
     if sunk > 0
@@ -377,6 +380,12 @@ function surface_tectonics!(run, dt)
     felsic = min.(felsic, h)
     z = PG.isostatic_elevation(h, theta, surf, area; felsic)
     level = PG.sea_level(z, area, volume)
+    if volume > 0 && isfinite(surf.denudation_time) # rivers carry the land to the sea
+        e = PG.denude(h, felsic, z, level, z .< level, surf, dt, area)
+        h, felsic = e.h, e.felsic
+        z = PG.isostatic_elevation(h, theta, surf, area; felsic)
+        level = PG.sea_level(z, area, volume)
+    end
     t.felsic = felsic
     copyto!(v.crust, eltype(v.crust).(h))
     t.elevation = z
