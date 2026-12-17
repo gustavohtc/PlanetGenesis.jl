@@ -1,0 +1,11 @@
+resolution,seed,variant,age_from,age,steps,limiters,step_seconds,instrumented_seconds,untracked_seconds,host_seconds,sync_wait_seconds,transfer_seconds,surface_host_seconds,output_seconds,warmup_seconds,seconds_per_step,device_allocated_MB_end,host_peak_MB
+32,42,control,0,1000,187,dt_min=33 growth=25 temperature=128 truncated=1,4.4690,4.4634,0.0056,4.1622,0.3012,0.0323,0.0000,0.0006,3.797,0.0238984,12.1,1244.8
+32,42,control,1000,100000,651,dt_min=246 growth=84 temperature=320 truncated=1,15.5083,15.4948,0.0135,14.5101,0.9847,0.0699,2.5492,0.0005,3.797,0.0238223,12.1,1388.8
+32,42,control,100000,1e+06,738,growth=3 temperature=734 truncated=1,14.9235,14.9074,0.0161,13.8016,1.1058,0.0676,2.1968,0.0052,3.797,0.0202216,12.1,1389.2
+32,42,control,1e+06,1e+07,295,growth=2 temperature=292 truncated=1,6.2302,6.2234,0.0068,5.7782,0.4452,0.0293,0.9853,0.0005,3.797,0.0211192,12.1,1391.0
+32,42,control,1e+07,1e+08,383,growth=1 temperature=381 truncated=1,8.4377,8.4289,0.0089,7.8597,0.5691,0.0436,1.2811,0.0005,3.797,0.0220307,12.1,1391.2
+32,42,control,1e+08,3e+08,247,growth=1 temperature=245 truncated=1,5.6389,5.6329,0.0060,5.2629,0.3700,0.0306,0.8824,0.0005,3.797,0.0228297,12.1,1391.2
+32,42,control,3e+08,1e+09,536,growth=37 temperature=498 truncated=1,14.4198,14.4066,0.0131,13.6081,0.7986,0.0569,2.6405,0.0005,3.797,0.0269025,12.1,1391.3
+32,42,control,1e+09,2e+09,506,growth=105 temperature=400 truncated=1,15.0998,15.0889,0.0109,14.3339,0.7550,0.0704,3.7006,0.0005,3.797,0.0298415,12.1,1391.3
+32,42,control,2e+09,3e+09,389,growth=69 temperature=319 truncated=1,13.2467,13.2372,0.0095,12.6609,0.5763,0.0426,3.5753,0.0005,3.797,0.0340533,12.1,1391.3
+32,42,control,3e+09,4.5e+09,369,dt_max=2 growth=91 temperature=275 truncated=1,13.8649,13.8560,0.0090,13.3114,0.5446,0.0410,4.3020,0.0005,3.797,0.0375744,12.1,1391.3

@@ -73,7 +73,8 @@ function run_earth(dir; resolution=64, snapshots=40, seed=42, backend=MetalBacke
         flow = pipe = dt = 0.0
         for (k, target) in enumerate(times)
             while run.time < target * (1 - 1e-9)
-                r = device_step!(run; limit=target - run.time)
+                # the hottest cell comes to the host only for the progress line
+                r = device_step!(run; limit=target - run.time, hottest=(steps + 1) % 1000 == 0)
                 flow, pipe, dt = r.heat_flow, r.heat_pipe, r.dt
                 steps += 1
                 if steps % 1000 == 0 # progress, and what bounds the step

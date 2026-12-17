@@ -1,0 +1,10 @@
+resolution,seed,variant,age,repeat,order,mode,probe,hottest,warm_steps,steps,wall_seconds,identical
+64,42,control,100000.0,1,1,plain,false,true,193,1668,63.383108,true
+64,42,control,100000.0,1,2,probe,true,true,193,1668,63.542478916,true
+64,42,control,100000.0,1,3,on_demand,false,false,193,1668,60.506539375,true
+64,42,control,100000.0,2,1,on_demand,false,false,193,1668,60.595944,true
+64,42,control,100000.0,2,2,plain,false,true,193,1668,61.462007541,true
+64,42,control,100000.0,2,3,probe,true,true,193,1668,64.082273625,true
+64,42,control,100000.0,3,1,probe,true,true,193,1668,63.879119209,true
+64,42,control,100000.0,3,2,on_demand,false,false,193,1668,60.580963416,true
+64,42,control,100000.0,3,3,plain,false,true,193,1668,61.585681084,true
