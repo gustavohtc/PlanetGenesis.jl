@@ -490,6 +490,8 @@ end
     @test rows[end].collapse_method === :sweep && !rows[end].eddy_where_resolved
 end
 
+# ---- F1 (#1): resumos e campanha
+
 @testset "Summary flags and effect sizes" begin
     dir = mktempdir()
     # Synthetic comparison: three grids, two seeds; the crust jumps on the
@@ -593,4 +595,75 @@ end
     @test failed == ["24_1_control"]
     @test calls == ["24_1_control", "24_2_control"]
     @test !isfile(joinpath(dir, "cases", "24_1_control.csv"))
+
+# ---- G1 (#4): sonda, hottest sob demanda e sobrecarga
+
+@testset "Probe and hottest on demand leave the physics unchanged" begin
+    p = PhysicalPlanet()
+    c = physical_config(p, 16; seed=42)
+    # Same planet three ways; past 1e4 yr the surface operations run too.
+    function trace(; probe=nothing, hottest=true)
+        run = device_run(MetalBackend(), physical_state(p, c), c; physical=p, dt=1.0)
+        isnothing(probe) || device_probe!(run, probe)
+        steps = []
+        while run.time < 1e5 * (1 - 1e-9)
+            r = device_step!(run; limit=1e5 - run.time, hottest)
+            push!(steps, (r.dt, r.limiter, r.truncated, r.heat_flow))
+            @test isnothing(r.hottest) == !hottest
+        end
+        f = device_fetch(run)
+        v = f.volatiles
+        steps,
+        (f.state.temperature, f.state.metal, v.crust, v.atmosphere, v.ocean, f.surface.elevation)
+    end
+    plain = trace()
+    seen = Tuple{Symbol,Symbol}[]
+    probe = Probe()
+    push!(probe.hooks, (run, op, stage) -> push!(seen, (op, stage)))
+    probed = trace(; probe)
+    quiet = trace(; hottest=false)
+    # Bit for bit: the same steps and the same fields.
+    @test probed[1] == plain[1]
+    @test quiet[1] == plain[1]
+    @test all(a == b for (a, b) in zip(probed[2], plain[2]))
+    @test all(a == b for (a, b) in zip(quiet[2], plain[2]))
+    table = probe_table(probe)
+    names = Set(r.operation for r in table)
+    for op in ("energy", "equilibrate", "segregation", "volatiles", "surface", "hottest", "finish")
+        @test op in names
+    end
+    @test "surface.collapse" in names && "surface.download" in names
+    steps = length(plain[1])
+    @test only(r.calls for r in table if r.operation == "energy") == steps
+    @test only(r.calls for r in table if r.operation == "equilibrate") == 2steps
+    @test all(r -> r.host_seconds >= 0 && r.wait_seconds >= 0, table)
+    # Every hook call comes in a before/after pair around its operation.
+    @test count(x -> x[2] === :before, seen) == count(x -> x[2] === :after, seen)
+    @test seen[1] == (:copy_old, :before) && seen[2] == (:copy_old, :after)
+    i = findfirst(==((Symbol("surface.download"), :before)), seen)
+    @test seen[i - 1] == (:surface, :before) # nested inside its parent
+    probe_reset!(probe)
+    @test isempty(probe_table(probe))
+    # Hooks without timing.
+    calls = Ref(0)
+    silent = Probe(; timing=false)
+    push!(silent.hooks, (run, op, stage) -> (calls[] += 1))
+    run = device_run(MetalBackend(), physical_state(p, c), c; physical=p, dt=1.0)
+    device_probe!(run, silent)
+    device_step!(run)
+    @test calls[] > 0 && isempty(probe_table(silent))
+    device_probe!(run, nothing)
+    device_step!(run)
+end
+
+@testset "Overhead comparison warms and advances every mode" begin
+    include(joinpath(@__DIR__, "profile.jl"))
+    # An age below the warm-up span: each mode still warms on its own state.
+    rows = overhead(mktempdir(), 16, 42, "control", 500.0, 2)
+    @test length(rows) == 2length(MODES)
+    @test Set(r.mode for r in rows) == Set(m.name for m in MODES)
+    @test all(r -> r.warm_steps > 0 && r.steps > 0 && r.wall_seconds > 0, rows)
+    @test all(r -> r.identical, rows)
+    @test rows[1].mode != rows[length(MODES) + 1].mode # order rotates
+    @test allequal([r.steps for r in rows])
 end

@@ -276,3 +276,16 @@ end
     @test maximum(c.h) <= s.max_crust * (1 + 1e-9)
     @test c.stranded == 0
 end
+
+@testset "Probe accounting" begin
+    p = Probe()
+    PlanetGenesis.probe_add!(p, :energy, 1.0, 0.5)
+    PlanetGenesis.probe_add!(p, :energy, 2.0, 0.0)
+    PlanetGenesis.probe_add!(p, Symbol("surface.collapse"), 0.25, 0.0)
+    t = probe_table(p)
+    @test [r.operation for r in t] == ["energy", "surface.collapse"]
+    @test t[1].calls == 2 && t[1].host_seconds == 3.0 && t[1].wait_seconds == 0.5
+    @test t[1].seconds == 3.5
+    @test isempty(probe_table(probe_reset!(p)))
+    @test Probe(; timing=false).timing == false
+end

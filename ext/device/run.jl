@@ -84,6 +84,7 @@ mutable struct DeviceRun{B,F,A,M,V,P,G,X,Y,Z}
     dt_max::Float64
     target_T::Float64
     target_M::Float64
+    probe::Union{Nothing,PG.Probe}
 end
 
 device_params(c::Config, ::Type{F}) where {F} = (;
@@ -331,6 +332,7 @@ function PG.device_run(
         Float64(dt_max),
         Float64(target_temperature),
         Float64(target_metal),
+        nothing,
     )
     if implicit
         mg = run.thermal_multigrid
@@ -868,12 +870,12 @@ end
 
 # ---------------------------------------------------------------- step
 
-function PG.device_step!(run::DeviceRun; limit::Real=Inf)
+function PG.device_step!(run::DeviceRun; limit::Real=Inf, hottest::Bool=true)
     empty!(run.stats)
     if !isnothing(run.phys)
-        result = physical_step!(run, Float64(limit))
+        result = physical_step!(run, Float64(limit); hottest)
         run.iteration += 1
-        KA.synchronize(run.backend)
+        operation(() -> KA.synchronize(run.backend), run, :finish)
         return (;
             result...,
             thermal_iterations=get(run.stats, :thermal, 0),

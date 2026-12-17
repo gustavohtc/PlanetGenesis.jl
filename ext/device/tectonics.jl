@@ -339,24 +339,34 @@ function surface_tectonics!(run, dt)
     p = run.physics.planet
     F = float_type(run)
     unit = Float64(ph.q.dx) / dt # cells per step → m/yr
-    ve = Float64.(Array(t.ve)) .* unit
-    vn = Float64.(Array(t.vn)) .* unit
-    theta = Float64.(Array(t.theta)) .* Float64(ph.q.Ts)
-    area = Float64.(Array(v.area))
+    ve, vn, theta, area, h = operation(run, :download) do
+        (
+            Float64.(Array(t.ve)) .* unit,
+            Float64.(Array(t.vn)) .* unit,
+            Float64.(Array(t.theta)) .* Float64(ph.q.Ts),
+            Float64.(Array(v.area)),
+            Float64.(Array(v.crust)),
+        )
+    end
     # Top cells are a mosaic on the map: smooth over one cell.
-    ve, vn, theta = (PG.smooth_map(x, 2 / n, area) for x in (ve, vn, theta))
-    h = Float64.(Array(v.crust))
+    ve, vn, theta = operation(run, :smooth) do
+        Tuple(PG.smooth_map(x, 2 / n, area) for x in (ve, vn, theta))
+    end
     R = p.radius
     surf = p.surface
     t.speed = sqrt(sum((ve .^ 2 .+ vn .^ 2) .* area) / sum(area))
-    h = PG.advect_crust(h, ve, vn, dt, R, area)
-    felsic = min.(PG.advect_crust(t.felsic, ve, vn, dt, R, area), h)
+    h, felsic = operation(run, :advect) do
+        a = PG.advect_crust(h, ve, vn, dt, R, area)
+        (a, min.(PG.advect_crust(t.felsic, ve, vn, dt, R, area), a))
+    end
     div = PG.map_divergence(ve, vn, R)
     # Seafloor from the last step: its sediment subducts with the plate.
     wet = isempty(t.elevation) ? falses(size(h)) : t.elevation .< t.level
-    b = PG.subduct(h, felsic, div, surf, dt; wet)
-    d = PG.differentiate(b.h, b.felsic, surf, dt)
-    c = PG.collapse(d.h, d.felsic, surf, area)
+    b, d = operation(run, :subduct) do
+        b = PG.subduct(h, felsic, div, surf, dt; wet)
+        (b, PG.differentiate(b.h, b.felsic, surf, dt))
+    end
+    c = operation(() -> PG.collapse(d.h, d.felsic, surf, area), run, :collapse)
     h, felsic = c.h, c.felsic
     t.stranded = c.stranded
     sunk = sum(d.sunk .* area) + sum(b.sunk .* area)
@@ -368,34 +378,37 @@ function surface_tectonics!(run, dt)
         shallow > 0 && (v.depleted .= max.(v.depleted .- F(sunk / shallow), zero(F)))
     end
     volume = v.ocean / 1000
-    z = PG.isostatic_elevation(h, theta, surf, area; felsic)
-    level = PG.sea_level(z, area, volume)
-    eroded = PG.erode(h, z, level, surf, dt, R, area)
-    # Erosion mixes the two crusts: felsic follows the total, keeping its volume.
-    share = map((a, b) -> b > 0 ? a / b : 0.0, felsic, h)
-    felsic = share .* eroded
-    total = sum(felsic .* area)
-    total > 0 && (felsic .*= sum(c.felsic .* area) / total)
-    h = eroded
-    felsic = min.(felsic, h)
-    z = PG.isostatic_elevation(h, theta, surf, area; felsic)
-    level = PG.sea_level(z, area, volume)
+    h, felsic, z, level = operation(run, :erode) do
+        z0 = PG.isostatic_elevation(h, theta, surf, area; felsic)
+        eroded = PG.erode(h, z0, PG.sea_level(z0, area, volume), surf, dt, R, area)
+        # Erosion mixes the two crusts: felsic follows the total, keeping its volume.
+        share = map((a, b) -> b > 0 ? a / b : 0.0, felsic, h)
+        mixed = share .* eroded
+        total = sum(mixed .* area)
+        total > 0 && (mixed .*= sum(c.felsic .* area) / total)
+        mixed = min.(mixed, eroded)
+        z1 = PG.isostatic_elevation(eroded, theta, surf, area; felsic=mixed)
+        (eroded, mixed, z1, PG.sea_level(z1, area, volume))
+    end
     if volume > 0 && isfinite(surf.denudation_time) # rivers carry the land to the sea
-        e = PG.denude(h, felsic, z, level, z .< level, surf, dt, area)
-        h, felsic = e.h, e.felsic
-        z = PG.isostatic_elevation(h, theta, surf, area; felsic)
-        level = PG.sea_level(z, area, volume)
+        h, felsic, z, level = operation(run, :denude) do
+            e = PG.denude(h, felsic, z, level, z .< level, surf, dt, area)
+            z1 = PG.isostatic_elevation(e.h, theta, surf, area; felsic=e.felsic)
+            (e.h, e.felsic, z1, PG.sea_level(z1, area, volume))
+        end
     end
     t.felsic = felsic
-    copyto!(v.crust, eltype(v.crust).(h))
+    operation(() -> copyto!(v.crust, eltype(v.crust).(h)), run, :upload)
     t.elevation = z
     t.level = level
     t.land = sum(area[z .> level]) / sum(area)
     # Subducting seafloor returns water to the shallow mantle.
     if v.ocean > 0
-        rate = PG.regassing_rate(div, z .< level, surf, area)
-        depth = p.density_crossover / (p.silicate_density * PG.surface_gravity(p))
-        regas!(run, min(rate * dt, v.ocean), depth)
+        operation(run, :regas) do
+            rate = PG.regassing_rate(div, z .< level, surf, area)
+            depth = p.density_crossover / (p.silicate_density * PG.surface_gravity(p))
+            regas!(run, min(rate * dt, v.ocean), depth)
+        end
     end
     nothing
 end
