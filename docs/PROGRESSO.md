@@ -990,20 +990,26 @@ estão em [`docs/f2/README.md`](f2/README.md).
   fim`. Custo do razão: 26–32 ms por passo em 24³ e 32³; 77 ms por passo em
   48³ (44 sem razão).
 - **Medido:**
-  - Energia, água, carbono e o inventário da crosta fecham no nível do
-    Float32 (1e-6 a 1e-4).
+  - Energia, água, carbono e o inventário da crosta fecham com resíduos de
+    1e-6 a 1e-4, com a segregação contada como saldo medido. Atribuir esses
+    resíduos ao Float32 é hipótese.
   - A segregação em Float32 perde até 0,16% do metal na janela de 48³ (em
     Float64 conserva em 1e-12).
-  - O congelamento do núcleo de 48³ (1,23e8–1,48e8 anos) não é um erro de
-    balanço. O núcleo perde 6,9e30 J pela etapa de condução, com picos de até
-    3,7e6 TW, depois que a sua difusividade turbulenta sai do piso. A
-    condução molecular é no máximo 2,8% desses picos.
+  - Congelamento do núcleo de 48³ (1,23e8–1,48e8 anos):
+    - A transferência foi medida e contabilizada; isso não é validação
+      física. Pelas faces o núcleo cede 6,90049e30 J, e o manto recebe
+      6,90052e30 J. A variação do núcleo na condução é ≈ −6,9003e30 J.
+    - Os picos chegam a 3,7e6 TW, depois que a difusividade turbulenta do
+      núcleo sai do piso. A condução molecular é no máximo 2,8% desses
+      picos.
+    - O resíduo de energia é pequeno demais para explicar o congelamento.
   - A crosta passa de 70 km dentro do passo (produção e advecção, até
     231 km), mas o colapso a devolve a 70 km no mesmo passo em 24³–48³.
   - O basalto fértil não se conserva. A refertilização devolve 1,05–2,27× o
     volume afundado, e a extração durante o oceano de magma consome
     fertilidade sem formar crosta.
-- **Hipóteses** (a testar em outro PR): média aritmética da difusividade
-  turbulenta nas faces da fronteira e bordas de camada dependentes da malha;
-  colapso `:relax` sem passagens em 64³; viés de arredondamento do metal em
-  Float32.
+- **Hipóteses** (a testar em outro PR):
+  - média aritmética da difusividade turbulenta nas faces da fronteira e
+    bordas de camada dependentes da malha;
+  - colapso `:relax` sem passagens em 64³;
+  - resíduos e perda de metal por arredondamento em Float32.

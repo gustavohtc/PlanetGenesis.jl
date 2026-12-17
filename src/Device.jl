@@ -198,7 +198,7 @@ function balance_table(L::Ledger)
 end
 
 """
-    device_balance!(run; every=1) -> Ledger
+    device_balance!(run) -> Ledger
 
 Attach budget hooks to a physical device run (creating an untimed `Probe`
 if none is attached) and return the `Ledger` they fill. Each operation is
@@ -215,12 +215,15 @@ measured before and after on the host, in Float64:
 - `fertile` (m³ of basalt the mantle can still yield) and `basalt` =
   `fertile + crust`.
 
+Every step is measured; the measurement itself never changes the state.
 The core–mantle transfer of the conduction stage is computed from the face
 weights and the solved temperatures, once as the core loses it and once as
-the mantle gains it (`steps[i].core_out`, `mantle_in`, W). The step records
-also hold the surface loss, heat pipe, radiogenic and segregation power (W),
-the liquid fraction of the core and the step's energy residual (J).
-`every` measures one step in `every` (the others run unhooked); the
-measurement itself never changes the state.
+the mantle gains it (`steps[i].core_out_W` and `steps[i].mantle_in_W`), with
+the molecular conduction alone (`core_conductive_W`) and the mean eddy
+diffusivity of the core (`core_eddy_m2s`, m²/s). The step records also hold
+the energy changes of core and mantle in the conduction stage
+(`conduct_core_W`, `conduct_mantle_W`), the surface loss, heat pipe,
+radiogenic and segregation power (W), the liquid fraction of the core and the
+step's energy residual (`residual_J`).
 """
 function device_balance! end
