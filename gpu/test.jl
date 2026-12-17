@@ -716,6 +716,22 @@ end
         @test abs(st.residual_J) < 1e-13 * total
     end
     @test L.change[:energy][:energy_core] < 0 # the core cooled
+    @test all(st -> 0 < st.core_conductive_W < st.core_out_W, L.steps) # eddies add to it
+    # Without eddy transport the transfer is molecular conduction alone.
+    still = PhysicalPlanet(;
+        emissivity=0.0,
+        climate=nothing,
+        isotopes=Isotope[],
+        droplet_radius=0.0,
+        diapir_radius=0.0,
+        eddy_cap=0.0,
+    )
+    run = device_run(cpu, s, c; eltype=Float64, physical=still)
+    L = device_balance!(run)
+    for _ in 1:5
+        device_step!(run)
+    end
+    @test all(st -> st.core_conductive_W ≈ st.core_out_W, L.steps)
 end
 
 @testset "Ledger: Earth-like budgets and no double counting" begin

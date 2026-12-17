@@ -83,6 +83,113 @@ function balance_case(
     (; ledger=L, steps, run)
 end
 
+# Columns of a CSV written by `write_table`, parsed as numbers where possible.
+function read_table(path)
+    lines = readlines(path)
+    names = Symbol.(split(lines[1], ","))
+    cols = [split(l, ",") for l in lines[2:end]]
+    Dict(
+        n => [something(tryparse(Float64, c[i]), c[i]) for c in cols] for (i, n) in enumerate(names)
+    )
+end
+
+# Stacked time series (SVG, no plotting package): each panel is a list of
+# (label, values, colour) against `time` (years, linear axis).
+function timeline_svg(path, time, panels; title="", width=760, panel_height=170, unit="anos")
+    left, right, top, gap = 70, 20, 40, 40
+    height = top + length(panels) * (panel_height + gap)
+    t0, t1 = extrema(time)
+    x(t) = left + (t - t0) / (t1 - t0) * (width - left - right)
+    fmt(v) = if abs(v) >= 1e4 || (abs(v) < 1e-2 && v != 0)
+        string(round(v; sigdigits=3))
+    else
+        string(round(v; digits=3))
+    end
+    io = IOBuffer()
+    println(
+        io,
+        "<svg xmlns='http://www.w3.org/2000/svg' width='$width' height='$height' font-family='sans-serif' font-size='11'>",
+    )
+    println(io, "<rect width='100%' height='100%' fill='white'/>")
+    println(io, "<text x='$left' y='20' font-size='13'>$title</text>")
+    for (k, (ylabel, series)) in enumerate(panels)
+        y0 = top + (k - 1) * (panel_height + gap)
+        lo = minimum(minimum(filter(isfinite, s[2])) for s in series)
+        hi = maximum(maximum(filter(isfinite, s[2])) for s in series)
+        hi == lo && (hi = lo + 1)
+        y(v) = y0 + panel_height - (v - lo) / (hi - lo) * panel_height
+        println(
+            io,
+            "<rect x='$left' y='$y0' width='$(width - left - right)' height='$panel_height' fill='none' stroke='#999'/>",
+        )
+        println(
+            io,
+            "<text x='5' y='$(y0 + 12)'>$(fmt(hi))</text><text x='5' y='$(y0 + panel_height)'>$(fmt(lo))</text>",
+        )
+        println(io, "<text x='$(left + 5)' y='$(y0 - 5)'>$ylabel</text>")
+        for (j, (label, values, colour)) in enumerate(series)
+            pts = join(
+                (
+                    "$(round(x(t); digits=1)),$(round(y(v); digits=1))" for
+                    (t, v) in zip(time, values) if isfinite(v)
+                ),
+                " ",
+            )
+            println(io, "<polyline fill='none' stroke='$colour' stroke-width='1.2' points='$pts'/>")
+            println(
+                io,
+                "<text x='$(width - right - 230)' y='$(y0 + 14 + 13(j - 1))' fill='$colour'>$label</text>",
+            )
+        end
+    end
+    yb = height - 8
+    println(
+        io,
+        "<text x='$left' y='$yb'>$(fmt(t0)) $unit</text><text x='$(width - right - 120)' y='$yb'>$(fmt(t1)) $unit</text>",
+    )
+    println(io, "</svg>")
+    write(path, take!(io))
+    path
+end
+
+# Liquid core, core–mantle and surface flows, and the cumulative energy
+# residual against the cumulative surface loss, from a steps CSV.
+function balance_timeline(csv, svg; title=basename(csv), logtime=false)
+    d = read_table(csv)
+    t = Float64.(d[:time])
+    shown = logtime ? log10.(t) : t
+    dt = Float64.(d[:dt]) .* PlanetGenesis.SECONDS_PER_YEAR
+    lost = cumsum(Float64.(d[:surface_loss_W]) .* dt)
+    timeline_svg(
+        svg,
+        shown,
+        [
+            ("núcleo", [("fração líquida do núcleo", Float64.(d[:liquid_core]), "#1f77b4")]),
+            (
+                "fluxos (TW)",
+                [
+                    (
+                        "núcleo → manto (lado do núcleo)",
+                        Float64.(d[:core_out_W]) ./ 1e12,
+                        "#d62728",
+                    ),
+                    ("perda na superfície", Float64.(d[:surface_loss_W]) ./ 1e12, "#2ca02c"),
+                ],
+            ),
+            (
+                "resíduo de energia acumulado / perda acumulada",
+                [(
+                    "resíduo relativo",
+                    Float64.(d[:cumulative_residual_J]) ./ max.(lost, 1.0),
+                    "#9467bd",
+                )],
+            ),
+        ];
+        title,
+        unit=logtime ? "log10(anos)" : "anos",
+    )
+end
+
 if abspath(PROGRAM_FILE) == @__FILE__
     dir, n, seed, variant, start, until = ARGS
     balance_case(

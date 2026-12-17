@@ -150,35 +150,55 @@ function core_transfer(run, L, core)
     mask = L.scratch[:mask]
     ph, q, n = run.phys, run.phys.q, run.n
     W = map(Array, run.thermal_multigrid.levels[1].W)
-    lap_core, lap_mantle, src_core, src_mantle = transfer_sums(
-        mask, core, W, Array(run.excess), Array(ph.source), n
+    lap_core, lap_mantle, src_core, src_mantle, conductive, eddy = transfer_sums(
+        mask, core, W, Array(run.excess), Array(ph.source), Array(ph.k), Array(ph.eddy), n
     )
     scale = Float64(q.C) * Float64(q.Ts) * Float64(q.dx)^3
     # H_new = H + source - L - loss: the core loses L - source, the mantle
     # gains -(L - source) through the same faces (plus its surface loss).
-    (; core_out=(lap_core - src_core) * scale, mantle_in=-(lap_mantle - src_mantle) * scale)
+    (;
+        core_out=(lap_core - src_core) * scale,
+        mantle_in=-(lap_mantle - src_mantle) * scale,
+        # Molecular conduction alone, W (k ΔT dx per face): the rest of the
+        # transfer is the eddy diffusivity and its adiabatic source.
+        conductive=conductive * Float64(q.Ts) * Float64(q.dx),
+        core_eddy=eddy,
+    )
 end
 
-function transfer_sums(mask::BitArray{3}, core::BitArray{3}, W, X, S, n)
+function transfer_sums(mask::BitArray{3}, core::BitArray{3}, W, X, S, K, E, n)
     lap_core = lap_mantle = src_core = src_mantle = 0.0
+    conductive = eddy = 0.0
+    cells = 0
     @inbounds for I in CartesianIndices(X)
         mask[I] || continue
         l = 0.0
         for d in 1:3
             J = shift(I, d, 1)
-            K = shift(I, d, -1)
+            P = shift(I, d, -1)
             inside(J, n) && (l += Float64(W[d][I]) * (Float64(X[I]) - Float64(X[J])))
-            inside(K, n) && (l += Float64(W[d][K]) * (Float64(X[I]) - Float64(X[K])))
+            inside(P, n) && (l += Float64(W[d][P]) * (Float64(X[I]) - Float64(X[P])))
+            # Core cells: the molecular conduction through their faces to
+            # the mantle (harmonic mean conductivity, W/m/K × K, per dx).
+            if core[I]
+                for A in (J, P)
+                    inside(A, n) && mask[A] && !core[A] || continue
+                    k = 2Float64(K[I]) * Float64(K[A]) / (Float64(K[I]) + Float64(K[A]))
+                    conductive += k * (Float64(X[I]) - Float64(X[A]))
+                end
+            end
         end
         if core[I]
             lap_core += l
             src_core += Float64(S[I])
+            eddy += Float64(E[I])
+            cells += 1
         else
             lap_mantle += l
             src_mantle += Float64(S[I])
         end
     end
-    lap_core, lap_mantle, src_core, src_mantle
+    lap_core, lap_mantle, src_core, src_mantle, conductive, cells == 0 ? 0.0 : eddy / cells
 end
 
 function balance_hook!(L, run, key::Symbol, stage::Symbol)
@@ -239,6 +259,8 @@ function balance_hook!(L, run, key::Symbol, stage::Symbol)
         t = core_transfer(run, L, before.core)
         step[:core_out] = t.core_out
         step[:mantle_in] = t.mantle_in
+        step[:core_conductive_W] = t.conductive
+        step[:core_eddy] = t.core_eddy
         step[:conduct_core] = delta[:energy_core]
         step[:conduct_mantle] = delta[:energy_mantle]
     end
@@ -345,6 +367,8 @@ function finish_step!(L, run, step, values)
         energy_mantle=values[:energy_mantle],
         core_out_W=get(step, :core_out, 0.0) / seconds,
         mantle_in_W=get(step, :mantle_in, 0.0) / seconds,
+        core_conductive_W=get(step, :core_conductive_W, 0.0),
+        core_eddy_m2s=get(step, :core_eddy, 0.0),
         conduct_core_W=get(step, :conduct_core, 0.0) / seconds,
         conduct_mantle_W=get(step, :conduct_mantle, 0.0) / seconds,
         surface_loss_W=loss / seconds,
