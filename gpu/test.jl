@@ -595,6 +595,7 @@ end
     @test failed == ["24_1_control"]
     @test calls == ["24_1_control", "24_2_control"]
     @test !isfile(joinpath(dir, "cases", "24_1_control.csv"))
+end
 
 # ---- G1 (#4): sonda, hottest sob demanda e sobrecarga
 
