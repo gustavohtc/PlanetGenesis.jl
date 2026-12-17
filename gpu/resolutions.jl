@@ -7,10 +7,18 @@
 # Usage: ./gpu/julia gpu/resolutions.jl OUTPUT [resolutions] [seeds] [variants]
 #        ./gpu/julia gpu/resolutions.jl --summary OUTPUT  (summary.csv again)
 #   e.g. ./gpu/julia gpu/resolutions.jl out 24,32 42,7,1234 control,convection
+# Long campaign, one process per case (memory per case; resumable: finished
+# cases in OUTPUT/cases are skipped):
+#        ./gpu/julia gpu/resolutions.jl --campaign OUTPUT 32,48,64 42,7,1234 control,convection long
 using PlanetGenesis, TOML, Metal, KernelAbstractions
 include("earth.jl") # earth_metrics
 
 const COMPARISON_AGES = [1e3, 1e5, 1e6, 1e7, 1e8] # yr
+const LONG_AGES = [1e3, 1e5, 1e6, 1e7, 1e8, 3e8, 1e9, 2e9, 3e9, 4.5e9]
+const AGE_SETS = Dict("short" => COMPARISON_AGES, "long" => LONG_AGES)
+
+# Time-step controls of device_run, set by a variant beside the planet's.
+const STEP_KEYS = (:dt_min, :dt_max, :target_temperature, :target_metal)
 
 # Physical changes made after 6a66ddc, one at a time and all together.
 const VARIANTS = Dict(
@@ -19,7 +27,13 @@ const VARIANTS = Dict(
     "collapse" => (; collapse_method=:sweep), # one-pass collapse
     "denudation" => (; denudation_time=1e9), # rivers wear the land down
     "all" => (; eddy_where_resolved=false, collapse_method=:sweep, denudation_time=1e9),
+    "convection_denudation" => (; eddy_where_resolved=false, denudation_time=1e9),
+    # The control with half the maximum step and half the adaptive targets
+    # (dt_max alone never binds: the step follows the targets).
+    "short_step" => (; dt_max=5e6, target_temperature=0.01, target_metal=0.025),
 )
+
+variant_steps(name) = (; (k => v for (k, v) in pairs(VARIANTS[name]) if k in STEP_KEYS)...)
 
 function variant_planet(name)
     v = VARIANTS[name]
@@ -34,6 +48,9 @@ const COLUMNS = [
     "eddy_where_resolved",
     "collapse_method",
     "denudation_time",
+    "dt_max",
+    "target_temperature",
+    "target_metal",
     "age",
     "years",
     "steps",
@@ -126,7 +143,9 @@ function compare_case(
 )
     p = variant_planet(variant)
     c = physical_config(p, resolution; seed)
-    run = device_run(backend, physical_state(p, c), c; physical=p, dt=1.0)
+    run = device_run(
+        backend, physical_state(p, c), c; physical=p, dt=1.0, variant_steps(variant)...
+    )
     dev = backend isa MetalBackend ? Metal.device() : nothing
     device_peak = isnothing(dev) ? 0 : dev.currentAllocatedSize
     started = time_ns()
@@ -171,6 +190,9 @@ function compare_case(
                 eddy_where_resolved=p.eddy_where_resolved,
                 collapse_method=p.surface.collapse_method,
                 denudation_time=p.surface.denudation_time,
+                dt_max=run.dt_max,
+                target_temperature=run.target_T,
+                target_metal=run.target_M,
                 age,
                 years=f.time,
                 steps,
@@ -311,6 +333,13 @@ function summarize_comparison(dir)
             append!(cols, ["mean_$n", "sd_$n", "seeds_$n"])
         end
         append!(cols, ["change", "two_se", "beyond_two_se"])
+        pairs_ = [(grids[i], grids[i + 1]) for i in 1:(length(grids) - 1)]
+        for (g, h) in pairs_
+            append!(
+                cols, ["paired_change_$(g)_$h", "paired_two_se_$(g)_$h", "paired_seeds_$(g)_$h"]
+            )
+        end
+        length(pairs_) >= 2 && push!(cols, "converging")
         println(io, join(cols, ','))
         for variant in unique(getindex.(rows, "variant")),
             age in unique(getindex.(rows, "age")),
@@ -333,8 +362,105 @@ function summarize_comparison(dir)
                 append!(fields, s)
             end
             append!(fields, [change, two_se, abs(change) > two_se])
+            # Same seed on two grids: the same planet (the accretion field is a
+            # sum of continuous waves), so differences are paired by seed.
+            value(n, seed) = [
+                num(r, metric) for r in rows if r["variant"] == variant &&
+                r["age"] == age &&
+                r["resolution"] == string(n) &&
+                r["seed"] == seed
+            ]
+            seeds = unique(getindex.(rows, "seed"))
+            paired = map(pairs_) do (g, h)
+                d = Float64[]
+                for seed in seeds
+                    x, y = value(g, seed), value(h, seed)
+                    length(x) == length(y) == 1 && push!(d, y[1] - x[1])
+                end
+                m = isempty(d) ? NaN : sum(d) / length(d)
+                se = length(d) < 2 ? NaN : sqrt(sum(abs2, d .- m) / (length(d) - 1) / length(d))
+                append!(fields, [m, 2se, length(d)])
+                m
+            end
+            # Converging: the change shrinks as the grid is refined.
+            length(paired) >= 2 && push!(fields, abs(paired[end]) < abs(paired[end - 1]))
             println(io, join(fields, ','))
         end
+    end
+end
+
+case_name(n, seed, variant) = "$(n)_$(seed)_$(variant)"
+
+function write_rows(path, rows)
+    open(path, "w") do io
+        println(io, join(COLUMNS, ','))
+        for row in rows
+            println(io, join((getfield(row, Symbol(k)) for k in COLUMNS), ','))
+        end
+    end
+end
+
+"One case in this process: rows to `cases/NAME.csv`, written only when done."
+function campaign_case(dir, n, seed, variant)
+    info = TOML.parsefile(joinpath(dir, "parameters.toml"))
+    rows = compare_case(n, seed, variant; ages=Float64.(info["ages"]), maps=joinpath(dir, "maps"))
+    name = case_name(n, seed, variant)
+    write_rows(joinpath(dir, "cases", name * ".part"), rows)
+    mv(joinpath(dir, "cases", name * ".part"), joinpath(dir, "cases", name * ".csv"); force=true)
+end
+
+"Merge the finished cases into `comparison.csv` and summarize them."
+function merge_campaign(dir)
+    files = sort(filter(endswith(".csv"), readdir(joinpath(dir, "cases"); join=true)))
+    open(joinpath(dir, "comparison.csv"), "w") do io
+        println(io, join(COLUMNS, ','))
+        for f in files
+            foreach(l -> println(io, l), readlines(f)[2:end])
+        end
+    end
+    isempty(files) || summarize_comparison(dir)
+end
+
+"""
+Long comparison: every case in its own Julia process (so the peak memory is
+per case), coarse grids first. Finished cases are skipped, so an interrupted
+campaign resumes where it stopped.
+"""
+function run_campaign(dir, resolutions, seeds, variants, ages)
+    mkpath(joinpath(dir, "cases"))
+    mkpath(joinpath(dir, "maps"))
+    params = joinpath(dir, "parameters.toml")
+    info = Dict(
+        "ages" => ages,
+        "resolutions" => resolutions,
+        "seeds" => seeds,
+        "variants" => Dict(
+            name => Dict(string(k) => string(x) for (k, x) in pairs(VARIANTS[name])) for
+            name in variants
+        ),
+        "commit" => readchomp(`git -C $(@__DIR__) rev-parse --short HEAD`),
+        "dirty" => !isempty(readchomp(`git -C $(@__DIR__) status --porcelain`)),
+        "julia" => string(VERSION),
+        "hardware" => Sys.cpu_info()[1].model,
+        "device" => String(Metal.device().name),
+    )
+    if isfile(params)
+        old = TOML.parsefile(params)
+        old["ages"] == ages || error("$dir was started with other ages")
+    else
+        open(io -> TOML.print(io, info), params, "w")
+    end
+    for n in resolutions, variant in variants, seed in seeds
+        name = case_name(n, seed, variant)
+        isfile(joinpath(dir, "cases", name * ".csv")) && continue
+        started = time()
+        cmd = `$(Base.julia_cmd()) --startup-file=no --project=$(Base.active_project()) $(@__FILE__) --case $dir $n $seed $variant`
+        ok = success(pipeline(cmd; stdout=stdout, stderr=stderr))
+        println(
+            name, ok ? " concluído em " : " FALHOU após ", round(time() - started; digits=1), " s"
+        )
+        flush(stdout)
+        merge_campaign(dir)
     end
 end
 
@@ -342,6 +468,21 @@ if abspath(PROGRAM_FILE) == (@__FILE__)
     list(s) = String.(split(s, ','))
     if ARGS[1] == "--summary" # summarize an existing comparison
         summarize_comparison(ARGS[2])
+        exit()
+    elseif ARGS[1] == "--case"
+        campaign_case(ARGS[2], parse(Int, ARGS[3]), parse(Int, ARGS[4]), ARGS[5])
+        exit()
+    elseif ARGS[1] == "--merge"
+        merge_campaign(ARGS[2])
+        exit()
+    elseif ARGS[1] == "--campaign"
+        run_campaign(
+            ARGS[2],
+            parse.(Int, list(ARGS[3])),
+            parse.(Int, list(ARGS[4])),
+            list(ARGS[5]),
+            AGE_SETS[length(ARGS) >= 6 ? ARGS[6] : "long"],
+        )
         exit()
     end
     dir = ARGS[1]
