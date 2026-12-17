@@ -489,3 +489,61 @@ end
     )
     @test rows[end].collapse_method === :sweep && !rows[end].eddy_where_resolved
 end
+
+@testset "Probe and hottest on demand leave the physics unchanged" begin
+    p = PhysicalPlanet()
+    c = physical_config(p, 16; seed=42)
+    # Same planet three ways; past 1e4 yr the surface operations run too.
+    function trace(; probe=nothing, hottest=true)
+        run = device_run(MetalBackend(), physical_state(p, c), c; physical=p, dt=1.0)
+        isnothing(probe) || device_probe!(run, probe)
+        steps = []
+        while run.time < 1e5 * (1 - 1e-9)
+            r = device_step!(run; limit=1e5 - run.time, hottest)
+            push!(steps, (r.dt, r.limiter, r.truncated, r.heat_flow))
+            @test isnothing(r.hottest) == !hottest
+        end
+        f = device_fetch(run)
+        v = f.volatiles
+        steps,
+        (f.state.temperature, f.state.metal, v.crust, v.atmosphere, v.ocean, f.surface.elevation)
+    end
+    plain = trace()
+    seen = Tuple{Symbol,Symbol}[]
+    probe = Probe()
+    push!(probe.hooks, (run, op, stage) -> push!(seen, (op, stage)))
+    probed = trace(; probe)
+    quiet = trace(; hottest=false)
+    # Bit for bit: the same steps and the same fields.
+    @test probed[1] == plain[1]
+    @test quiet[1] == plain[1]
+    @test all(a == b for (a, b) in zip(probed[2], plain[2]))
+    @test all(a == b for (a, b) in zip(quiet[2], plain[2]))
+    table = probe_table(probe)
+    names = Set(r.operation for r in table)
+    for op in ("energy", "equilibrate", "segregation", "volatiles", "surface", "hottest", "finish")
+        @test op in names
+    end
+    @test "surface.collapse" in names && "surface.download" in names
+    steps = length(plain[1])
+    @test only(r.calls for r in table if r.operation == "energy") == steps
+    @test only(r.calls for r in table if r.operation == "equilibrate") == 2steps
+    @test all(r -> r.host_seconds >= 0 && r.wait_seconds >= 0, table)
+    # Every hook call comes in a before/after pair around its operation.
+    @test count(x -> x[2] === :before, seen) == count(x -> x[2] === :after, seen)
+    @test seen[1] == (:copy_old, :before) && seen[2] == (:copy_old, :after)
+    i = findfirst(==((Symbol("surface.download"), :before)), seen)
+    @test seen[i - 1] == (:surface, :before) # nested inside its parent
+    probe_reset!(probe)
+    @test isempty(probe_table(probe))
+    # Hooks without timing.
+    calls = Ref(0)
+    silent = Probe(; timing=false)
+    push!(silent.hooks, (run, op, stage) -> (calls[] += 1))
+    run = device_run(MetalBackend(), physical_state(p, c), c; physical=p, dt=1.0)
+    device_probe!(run, silent)
+    device_step!(run)
+    @test calls[] > 0 && isempty(probe_table(silent))
+    device_probe!(run, nothing)
+    device_step!(run)
+end

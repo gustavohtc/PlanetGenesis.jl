@@ -404,7 +404,7 @@ function physical_fields(run_backend, n, p::PG.PhysicalPlanet, weight, ::Type{F}
     )
 end
 
-function physical_step!(run, limit)
+function physical_step!(run, limit; hottest::Bool=true)
     s = run.s
     ph = run.phys
     q = ph.q
@@ -412,152 +412,94 @@ function physical_step!(run, limit)
     mask, n = run.mask, run.n
     dt = min(run.dt, limit)
     dts = F(dt * PG.SECONDS_PER_YEAR)
-    copyto!(ph.old_T, s.T)
-    copyto!(ph.old_M, s.metal)
+    operation(run, :copy_old) do
+        copyto!(ph.old_T, s.T)
+        copyto!(ph.old_M, s.metal)
+    end
     # Transport properties from the equilibrated state.
-    launch(
-        run,
-        cell_properties!,
-        ph.k,
-        ph.logeta,
-        ph.gamma,
-        ph.seg,
-        s.T,
-        s.metal,
-        s.pressure,
-        s.phases[1],
-        s.phases[2],
-        mask,
-        q,
-        run.physics.laws,
-        dts,
-    )
-    shell_eddy!(run)
-    convection_faces!(run, dts)
-    mg = run.thermal_multigrid
-    W = mg.levels[1].W
-    launch(run, physical_faces!, W..., ph.k, ph.eddy, mask, q, dts, n)
-    launch(run, adiabatic_source!, ph.source, ph.gamma, ph.eddy, mask, q, dts, n)
-    planet = run.physics.planet
-    if isnothing(planet.climate) || isnothing(ph.vol)
-        launch(run, surface_conductance!, ph.cool, s.T, ph.k, ph.eddy, run.exposed, mask, q, dts)
-    else
-        # Surface temperature from the climate: conduction from the top cells
-        # balances outgoing minus absorbed radiation.
+    operation(run, :properties) do
         launch(
             run,
-            boundary_conductance!,
-            ph.cool,
+            cell_properties!,
             ph.k,
-            ph.eddy,
             ph.logeta,
+            ph.gamma,
+            ph.seg,
             s.T,
-            run.exposed,
+            s.metal,
+            s.pressure,
+            s.phases[1],
+            s.phases[2],
             mask,
             q,
-            F(ph.vol.surface_temperature / Float64(q.Ts)),
-        )
-        face = Float64(q.dx)^2
-        G = Float64(sum(ph.cool)) * face
-        GT = Float64(dot(ph.cool, s.T)) * face * Float64(q.Ts)
-        col = surface_columns(planet, ph.vol)
-        Ttop = G > 0 ? GT / G : planet.surface_temperature
-        Tsurf = PG.surface_temperature(
-            planet.climate, run.time, G / col.area, Ttop, col.W, col.C, PG.surface_gravity(planet)
-        )
-        ph.vol.surface_temperature = Tsurf
-        ph.vol.conductance = G / col.area
-        ph.vol.top_temperature = Ttop
-        # Linearize the loss in the top temperature: the interior conductance h
-        # in series with the radiative response r = d(OLR)/dT, around the
-        # current balance F0 = h (Ttop - Tsurf). The implicit solve then sees
-        # h r/(h + r) (T - T_ext), which keeps large h stable.
-        g = PG.surface_gravity(planet)
-        olr(T) = PG.outgoing(planet.climate, T, col.W, col.C, g)
-        r = max((olr(Tsurf + 1) - olr(max(Tsurf - 1, 1.0))) / 2, 1e-3)
-        h = G / col.area
-        if h > 0
-            effective = h * r / (h + r)
-            outside = Ttop - h * (Ttop - Tsurf) / effective
-            ph.cool .*= F(effective / h)
-            run.params = merge(run.params, (; exterior=F(outside / Float64(q.Ts))))
-        else
-            run.params = merge(run.params, (; exterior=F(Tsurf / Float64(q.Ts))))
-        end
-        ph.cool .*= dts / (q.C * q.dx)
-    end
-    # Backward Euler on the two-material energy.
-    p = run.params
-    launch(run, phase_energy!, s.H, s.T, s.phases[3], p.latent)
-    s.H .+= ph.source
-    X = run.excess
-    copyto!(X, s.T)
-    unit = merge(p, (; cooling=one(F)))
-    implicit_solve!(
-        run,
-        X,
-        (diag, rhs, x) -> launch(
-            run,
-            newton_phase_system!,
-            diag,
-            rhs,
-            x,
-            s.H,
-            s.pressure,
-            s.metal,
-            ph.cool,
-            mask,
-            unit,
             run.physics.laws,
-        ),
-    )
-    launch(run, laplace!, run.tmp, X, W..., n)
-    launch(run, conduct_cells!, run.tmp2, s.H, run.tmp, X, ph.cool, mask, p.exterior)
-    copyto!(s.H, run.tmp2)
-    launch(run, heat_loss!, run.tmp, X, ph.cool, mask, p.exterior)
-    loss = Float64(sum(run.tmp))
-    equilibrate!(run, s)
-    if convection_on(run) && ph.flow.substeps > 0
-        convect_physical!(run)
-        equilibrate!(run, s)
+            dts,
+        )
     end
-    # Metal descent at the Stokes speed, limited per step.
-    launch(
-        run,
-        cell_properties!,
-        ph.k,
-        ph.logeta,
-        ph.gamma,
-        ph.seg,
-        s.T,
-        s.metal,
-        s.pressure,
-        s.phases[1],
-        s.phases[2],
-        mask,
-        q,
-        run.physics.laws,
-        dts,
-    )
-    peak = Float64(maximum(ph.seg))
-    if peak > 0
-        launch(run, face_gravity_bound!, run.tmp, s.factor, mask, n, F(s.centrifugal), true)
-        k = max(1, ceil(Int, 6peak * Float64(maximum(run.tmp)) - 1e-12))
-        run.segregation_substeps = k
-        sub = merge(p, (; mixing=zero(F), segregation=F(1 / k)))
-        for _ in 1:k
-            segregate_once!(run, s, sub, true; bulk=ph.seg, release=q.release)
+    operation(() -> shell_eddy!(run), run, :shell_eddy)
+    operation(() -> convection_faces!(run, dts), run, :convection_faces)
+    mg = run.thermal_multigrid
+    W = mg.levels[1].W
+    operation(run, :faces) do
+        launch(run, physical_faces!, W..., ph.k, ph.eddy, mask, q, dts, n)
+        launch(run, adiabatic_source!, ph.source, ph.gamma, ph.eddy, mask, q, dts, n)
+    end
+    operation(() -> surface_boundary!(run, dts), run, :boundary)
+    # Backward Euler on the two-material energy.
+    loss = operation(run, :energy) do
+        p = run.params
+        launch(run, phase_energy!, s.H, s.T, s.phases[3], p.latent)
+        s.H .+= ph.source
+        X = run.excess
+        copyto!(X, s.T)
+        unit = merge(p, (; cooling=one(F)))
+        implicit_solve!(
+            run,
+            X,
+            (diag, rhs, x) -> launch(
+                run,
+                newton_phase_system!,
+                diag,
+                rhs,
+                x,
+                s.H,
+                s.pressure,
+                s.metal,
+                ph.cool,
+                mask,
+                unit,
+                run.physics.laws,
+            ),
+        )
+        launch(run, laplace!, run.tmp, X, W..., n)
+        launch(run, conduct_cells!, run.tmp2, s.H, run.tmp, X, ph.cool, mask, p.exterior)
+        copyto!(s.H, run.tmp2)
+        launch(run, heat_loss!, run.tmp, X, ph.cool, mask, p.exterior)
+        Float64(sum(run.tmp))
+    end
+    operation(() -> equilibrate!(run, s), run, :equilibrate)
+    if convection_on(run) && ph.flow.substeps > 0
+        operation(run, :convection) do
+            convect_physical!(run)
+            equilibrate!(run, s)
         end
     end
-    heat = radiogenic_heat(run, dt)
-    heat != 0 && launch(run, add_weighted_heat!, s.H, s.metal, ph.heat, mask, F(heat))
-    decay!(run, s; energy=true, dt)
-    pipe = volatiles!(run, dt)
-    equilibrate!(run, s)
-    surface_tectonics!(run, dt)
+    operation(() -> segregation_step!(run, dts), run, :segregation)
+    operation(run, :radiogenic) do
+        heat = radiogenic_heat(run, dt)
+        heat != 0 && launch(run, add_weighted_heat!, s.H, s.metal, ph.heat, mask, F(heat))
+        decay!(run, s; energy=true, dt)
+    end
+    pipe = operation(() -> volatiles!(run, dt), run, :volatiles)
+    operation(() -> equilibrate!(run, s), run, :equilibrate)
+    operation(() -> surface_tectonics!(run, dt), run, :surface)
     # Adaptive step: bound the largest change of temperature and metal.
-    change_T = Float64(mapreduce((a, b) -> abs(a - b), max, s.T, ph.old_T))
-    change_M = Float64(mapreduce((a, b) -> abs(a - b), max, s.metal, ph.old_M))
+    change_T, change_M = operation(run, :step_control) do
+        (
+            Float64(mapreduce((a, b) -> abs(a - b), max, s.T, ph.old_T)),
+            Float64(mapreduce((a, b) -> abs(a - b), max, s.metal, ph.old_M)),
+        )
+    end
     limits = (
         temperature=run.target_T / max(change_T, 1e-12),
         metal=run.target_M / max(change_M, 1e-12),
@@ -587,9 +529,16 @@ function physical_step!(run, limit)
     run.time += dt
     seconds = dt * PG.SECONDS_PER_YEAR
     flow = loss * Float64(q.C) * Float64(q.Ts) * Float64(q.dx)^3 / seconds
-    climate_update!(run, dt, flow + pipe)
-    # Where the temperature changed most (for diagnosing small steps).
-    hottest = Tuple(argmax(abs.(Array(s.T) .- Array(ph.old_T))))
+    operation(() -> climate_update!(run, dt, flow + pipe), run, :climate)
+    # Where the temperature changed most (for diagnosing small steps): two
+    # fields come to the host, so callers that do not print it can skip it.
+    cell = if hottest
+        operation(run, :hottest) do
+            Tuple(argmax(abs.(Array(s.T) .- Array(ph.old_T))))
+        end
+    else
+        nothing
+    end
     (;
         dt,
         heat_flow=flow + pipe,
@@ -599,6 +548,95 @@ function physical_step!(run, limit)
         limiter,
         truncated,
         candidate=run.dt,
-        hottest,
+        hottest=cell,
     )
+end
+
+# Surface boundary: a fixed exterior or the climate's surface temperature.
+function surface_boundary!(run, dts)
+    s, ph, q, mask = run.s, run.phys, run.phys.q, run.mask
+    F = float_type(run)
+    planet = run.physics.planet
+    if isnothing(planet.climate) || isnothing(ph.vol)
+        launch(run, surface_conductance!, ph.cool, s.T, ph.k, ph.eddy, run.exposed, mask, q, dts)
+        return nothing
+    end
+    # Surface temperature from the climate: conduction from the top cells
+    # balances outgoing minus absorbed radiation.
+    launch(
+        run,
+        boundary_conductance!,
+        ph.cool,
+        ph.k,
+        ph.eddy,
+        ph.logeta,
+        s.T,
+        run.exposed,
+        mask,
+        q,
+        F(ph.vol.surface_temperature / Float64(q.Ts)),
+    )
+    face = Float64(q.dx)^2
+    G = Float64(sum(ph.cool)) * face
+    GT = Float64(dot(ph.cool, s.T)) * face * Float64(q.Ts)
+    col = surface_columns(planet, ph.vol)
+    Ttop = G > 0 ? GT / G : planet.surface_temperature
+    Tsurf = PG.surface_temperature(
+        planet.climate, run.time, G / col.area, Ttop, col.W, col.C, PG.surface_gravity(planet)
+    )
+    ph.vol.surface_temperature = Tsurf
+    ph.vol.conductance = G / col.area
+    ph.vol.top_temperature = Ttop
+    # Linearize the loss in the top temperature: the interior conductance h
+    # in series with the radiative response r = d(OLR)/dT, around the
+    # current balance F0 = h (Ttop - Tsurf). The implicit solve then sees
+    # h r/(h + r) (T - T_ext), which keeps large h stable.
+    g = PG.surface_gravity(planet)
+    olr(T) = PG.outgoing(planet.climate, T, col.W, col.C, g)
+    r = max((olr(Tsurf + 1) - olr(max(Tsurf - 1, 1.0))) / 2, 1e-3)
+    h = G / col.area
+    if h > 0
+        effective = h * r / (h + r)
+        outside = Ttop - h * (Ttop - Tsurf) / effective
+        ph.cool .*= F(effective / h)
+        run.params = merge(run.params, (; exterior=F(outside / Float64(q.Ts))))
+    else
+        run.params = merge(run.params, (; exterior=F(Tsurf / Float64(q.Ts))))
+    end
+    ph.cool .*= dts / (q.C * q.dx)
+    nothing
+end
+
+# Metal descent at the Stokes speed, limited per step.
+function segregation_step!(run, dts)
+    s, ph, q, mask, n = run.s, run.phys, run.phys.q, run.mask, run.n
+    F = float_type(run)
+    launch(
+        run,
+        cell_properties!,
+        ph.k,
+        ph.logeta,
+        ph.gamma,
+        ph.seg,
+        s.T,
+        s.metal,
+        s.pressure,
+        s.phases[1],
+        s.phases[2],
+        mask,
+        q,
+        run.physics.laws,
+        dts,
+    )
+    peak = Float64(maximum(ph.seg))
+    if peak > 0
+        launch(run, face_gravity_bound!, run.tmp, s.factor, mask, n, F(s.centrifugal), true)
+        k = max(1, ceil(Int, 6peak * Float64(maximum(run.tmp)) - 1e-12))
+        run.segregation_substeps = k
+        sub = merge(run.params, (; mixing=zero(F), segregation=F(1 / k)))
+        for _ in 1:k
+            segregate_once!(run, s, sub, true; bulk=ph.seg, release=q.release)
+        end
+    end
+    nothing
 end

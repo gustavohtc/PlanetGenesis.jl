@@ -47,3 +47,73 @@ Copy the device fields to a host `VolumeState` (Float64) and `TraceField`s,
 in the order the chains first mention them.
 """
 function device_fetch end
+
+"""
+    Probe(; timing=true)
+
+Instrumentation of a device run, operation by operation. It is off unless
+attached with `device_probe!(run, probe)`; detach with
+`device_probe!(run, nothing)`.
+
+Each operation of the physical step is bracketed. Hooks `f(run, operation,
+stage)` pushed to `probe.hooks` run with `stage = :before` and `:after`
+(budgets can be taken there). With `timing`, the device is synchronized on
+both sides and two times are kept per operation:
+
+- `host`: until the operation returns: kernel launches, host work and the
+  transfers it waits on;
+- `wait`: device work still queued when it returned.
+
+Nested operations are named `parent.child`; the parent includes them.
+`gap` collects device work queued outside any operation (hooks included).
+"""
+mutable struct Probe
+    timing::Bool
+    hooks::Vector{Any}
+    stack::Vector{Symbol}
+    host::Dict{Symbol,Float64}
+    wait::Dict{Symbol,Float64}
+    calls::Dict{Symbol,Int}
+end
+
+Probe(; timing::Bool=true) = Probe(timing, Any[], Symbol[], Dict(), Dict(), Dict())
+
+"Clear the accumulated times (hooks and the timing switch stay)."
+function probe_reset!(p::Probe)
+    empty!(p.host)
+    empty!(p.wait)
+    empty!(p.calls)
+    p
+end
+
+function probe_add!(p::Probe, key::Symbol, host::Real, wait::Real)
+    p.host[key] = get(p.host, key, 0.0) + host
+    p.wait[key] = get(p.wait, key, 0.0) + wait
+    p.calls[key] = get(p.calls, key, 0) + 1
+    p
+end
+
+"""
+    probe_table(p) -> Vector of (; operation, calls, host_seconds, wait_seconds, seconds)
+
+Accumulated times, top-level operations first, each followed by its children.
+"""
+function probe_table(p::Probe)
+    keys_ = sort!(collect(keys(p.calls)); by=string)
+    [
+        (;
+            operation=string(k),
+            calls=p.calls[k],
+            host_seconds=p.host[k],
+            wait_seconds=p.wait[k],
+            seconds=p.host[k] + p.wait[k],
+        ) for k in keys_
+    ]
+end
+
+"""
+    device_probe!(run, probe::Union{Nothing,Probe})
+
+Attach a `Probe` to a device run (or detach with `nothing`). Returns the probe.
+"""
+function device_probe! end
