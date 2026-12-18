@@ -50,8 +50,9 @@ function two_layer_sweep(;
     steps=5,
     backend=KernelAbstractions.CPU(),
     eltype=Float64,
+    barrier=false,
 )
-    p = PhysicalPlanet(; CLOSED...)
+    p = PhysicalPlanet(; CLOSED..., eddy_across_core=!barrier)
     rows = NamedTuple[]
     for E in eddies
         c, s = two_layer_state(p, n)
@@ -63,7 +64,10 @@ function two_layer_sweep(;
             device_step!(run; hottest=false)
         end
         for (i, r) in enumerate(merge_steps(L, I))
-            push!(rows, merge((; n, eltype=string(eltype), imposed_core_eddy_m2s=E, step=i), r))
+            push!(
+                rows,
+                merge((; n, eltype=string(eltype), barrier, imposed_core_eddy_m2s=E, step=i), r),
+            )
         end
     end
     rows
