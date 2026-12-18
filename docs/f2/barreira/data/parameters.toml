@@ -1,0 +1,17 @@
+ages = [1000.0, 100000.0, 1.0e6, 1.0e7, 1.0e8, 3.0e8, 1.0e9, 2.0e9, 3.0e9, 4.5e9]
+
+[[batches]]
+julia = "1.13.3"
+commit = "07700c0"
+device = "Apple M5 Pro"
+seeds = [42]
+dirty = false
+started = "Fri Dec 18 13:09:55 2026"
+hardware = "Apple M5 Pro"
+resolutions = [32, 48, 64]
+variants = ["core_barrier", "control"]
+
+[variants.core_barrier]
+eddy_across_core = "false"
+
+[variants.control]

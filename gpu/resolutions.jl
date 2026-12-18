@@ -28,6 +28,8 @@ const VARIANTS = Dict(
     "denudation" => (; denudation_time=1e9), # rivers wear the land down
     "all" => (; eddy_where_resolved=false, collapse_method=:sweep, denudation_time=1e9),
     "convection_denudation" => (; eddy_where_resolved=false, denudation_time=1e9),
+    # F2 (#2): no eddy flux across core–mantle faces (conduction only there).
+    "core_barrier" => (; eddy_across_core=false),
     # The control with half the maximum step and half the adaptive targets
     # (dt_max alone never binds: the step follows the targets).
     "short_step" => (; dt_max=5e6, target_temperature=0.01, target_metal=0.025),

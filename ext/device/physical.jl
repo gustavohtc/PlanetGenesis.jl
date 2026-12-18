@@ -54,6 +54,7 @@ physical_constants(p::PG.PhysicalPlanet, n, ::Type{F}) where {F} = (;
     radiative=F(p.emissivity * PG.STEFAN_BOLTZMANN),
     Tsurf=F(p.surface_temperature),
     eddy_cap=F(p.eddy_cap),
+    core_barrier=!p.eddy_across_core,
     seg_cap=F(p.segregation_cap),
     release=F(
         p.silicate_density * (p.density_ratio - 1) * PG.surface_gravity(p) * 2p.radius / n /
@@ -147,30 +148,35 @@ end
     end
 end
 
-@inline function eddy_weight(E, I, J, q, dts)
+@inline function eddy_weight(E, M, I, J, q, dts)
+    F = eltype(E)
+    # With the core barrier, no eddy flux between a core and a mantle cell.
+    @inbounds if q.core_barrier && ((M[I] > F(0.5)) != (M[J] > F(0.5)))
+        return zero(F)
+    end
     @inbounds min((E[I] + E[J]) / 2 * dts / (q.dx * q.dx), q.eddy_cap)
 end
 
-@inline function physical_face!(W, K, E, mask, q, dts, n, I, ::Val{d}) where {d}
+@inline function physical_face!(W, K, E, M, mask, q, dts, n, I, ::Val{d}) where {d}
     F = eltype(W)
     J = shift(I, d, 1)
     w = zero(F)
     @inbounds if active(mask, I, n) && active(mask, J, n)
         kh = 2K[I] * K[J] / (K[I] + K[J])
-        w = kh / q.C * dts / (q.dx * q.dx) + eddy_weight(E, I, J, q, dts)
+        w = kh / q.C * dts / (q.dx * q.dx) + eddy_weight(E, M, I, J, q, dts)
     end
     @inbounds W[I] = w
 end
 
-@kernel function physical_faces!(W1, W2, W3, K, E, mask, q, dts, n)
+@kernel function physical_faces!(W1, W2, W3, K, E, M, mask, q, dts, n)
     I = @index(Global, Cartesian)
-    physical_face!(W1, K, E, mask, q, dts, n, I, Val(1))
-    physical_face!(W2, K, E, mask, q, dts, n, I, Val(2))
-    physical_face!(W3, K, E, mask, q, dts, n, I, Val(3))
+    physical_face!(W1, K, E, M, mask, q, dts, n, I, Val(1))
+    physical_face!(W2, K, E, M, mask, q, dts, n, I, Val(2))
+    physical_face!(W3, K, E, M, mask, q, dts, n, I, Val(3))
 end
 
 # The eddy flux acts on θ = T - Γ: its Γ part is a fixed, conservative source.
-@kernel function adiabatic_source!(S, G, E, mask, q, dts, n)
+@kernel function adiabatic_source!(S, G, E, M, mask, q, dts, n)
     I = @index(Global, Cartesian)
     F = eltype(G)
     acc = zero(F)
@@ -178,7 +184,7 @@ end
         for d in 1:3, s in (-1, 1)
             J = shift(I, d, s)
             if active(mask, J, n)
-                acc += eddy_weight(E, I, J, q, dts) * (G[I] - G[J])
+                acc += eddy_weight(E, M, I, J, q, dts) * (G[I] - G[J])
             end
         end
     end
@@ -468,8 +474,8 @@ function physical_step!(run, limit; hottest::Bool=true)
     mg = run.thermal_multigrid
     W = mg.levels[1].W
     operation(run, :faces) do
-        launch(run, physical_faces!, W..., ph.k, ph.eddy, mask, q, dts, n)
-        launch(run, adiabatic_source!, ph.source, ph.gamma, ph.eddy, mask, q, dts, n)
+        launch(run, physical_faces!, W..., ph.k, ph.eddy, s.metal, mask, q, dts, n)
+        launch(run, adiabatic_source!, ph.source, ph.gamma, ph.eddy, s.metal, mask, q, dts, n)
     end
     operation(() -> surface_boundary!(run, dts), run, :boundary)
     # Backward Euler on the two-material energy.

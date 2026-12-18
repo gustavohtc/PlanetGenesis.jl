@@ -50,8 +50,9 @@ function two_layer_sweep(;
     steps=5,
     backend=KernelAbstractions.CPU(),
     eltype=Float64,
+    barrier=false,
 )
-    p = PhysicalPlanet(; CLOSED...)
+    p = PhysicalPlanet(; CLOSED..., eddy_across_core=!barrier)
     rows = NamedTuple[]
     for E in eddies
         c, s = two_layer_state(p, n)
@@ -63,7 +64,10 @@ function two_layer_sweep(;
             device_step!(run; hottest=false)
         end
         for (i, r) in enumerate(merge_steps(L, I))
-            push!(rows, merge((; n, eltype=string(eltype), imposed_core_eddy_m2s=E, step=i), r))
+            push!(
+                rows,
+                merge((; n, eltype=string(eltype), barrier, imposed_core_eddy_m2s=E, step=i), r),
+            )
         end
     end
     rows
@@ -275,6 +279,128 @@ function event_svg(csv, svg; title)
                     ("instantâneo, harmônica", tw.(col(:harmonic_total_W)), "#1f77b4"),
                     ("condução molecular (= zerada)", tw.(col(:molecular_W)), "#ff7f0e"),
                 ],
+            ),
+        ];
+        title,
+    )
+end
+
+"Barrier campaign chart: control and core_barrier at each grid against age."
+function barrier_svg(dir, svg; grids=(32, 48, 64), seed=42)
+    colors = Dict(32 => "#1f77b4", 48 => "#d62728", 64 => "#2ca02c")
+    cases = Dict(
+        (n, v) => read_table(joinpath(dir, "cases", "$(n)_$(seed)_$(v).csv")) for n in grids,
+        v in ("control", "core_barrier")
+    )
+    x = log10.(Float64.(cases[(first(grids), "control")][:years]))
+    series(k; f=identity) = [
+        (
+            "$(n)³ $(v == "control" ? "controle" : "barreira")",
+            f.(Float64.(cases[(n, v)][k])),
+            colors[n] * (v == "control" ? "80" : ""),
+        ) for n in grids, v in ("control", "core_barrier")
+    ]
+    timeline_svg(
+        svg,
+        x,
+        [
+            ("fração líquida do núcleo", vec(series(:liquid_core))),
+            ("temperatura no limite núcleo–manto (K)", vec(series(:cmb_T))),
+            ("temperatura média (K)", vec(series(:mean_T))),
+            ("fluxo de calor na superfície, log10(TW)", vec(series(:heat_flow_TW; f=log10))),
+        ];
+        title="Semente 42: controle (claro) × barreira núcleo–manto (forte)",
+        unit="log10(anos)",
+    )
+end
+
+const YEAR_S = 3.15576e7
+
+"""
+    window_summary(steps) -> NamedTuple
+
+Integrals over a ledger window (`*_steps.csv` of `balance_case`), weighted by
+the step length: core–mantle transfer on each side and their cancellation,
+molecular part, surface heat flow (conductive loss + heat pipe), final and
+largest cumulative energy residual (over the surface heat), liquid core.
+"""
+function window_summary(d)
+    dt = Float64.(d[:dt]) .* YEAR_S
+    int(k) = sum(Float64.(d[k]) .* dt)
+    out, into = int(:core_out_W), int(:mantle_in_W)
+    # Surface heat flow = conductive loss + heat pipe (the campaign's heat_flow_TW).
+    loss = int(:surface_loss_W) + int(:heat_pipe_W)
+    span = sum(dt)
+    flow = (Float64.(d[:surface_loss_W]) .+ Float64.(d[:heat_pipe_W])) ./ 1e12
+    res = Float64.(d[:cumulative_residual_J])
+    (;
+        steps=length(dt),
+        years=span / YEAR_S,
+        core_out_J=out,
+        mantle_in_J=into,
+        cancellation=(out - into) / abs(out),
+        core_conductive_J=int(:core_conductive_W),
+        core_out_mean_TW=out / span / 1e12,
+        surface_conductive_J=int(:surface_loss_W),
+        heat_pipe_J=int(:heat_pipe_W),
+        surface_J=loss,
+        surface_mean_TW=loss / span / 1e12,
+        surface_peak_TW=maximum(flow),
+        core_out_peak_TW=maximum(Float64.(d[:core_out_W])) / 1e12,
+        residual_final_J=res[end],
+        residual_max_over_loss=maximum(abs, res) / loss,
+        liquid_start=Float64(d[:liquid_core][1]),
+        liquid_end=Float64(d[:liquid_core][end]),
+    )
+end
+
+"Window chart: control and barrier, 1e8-3e8 yr, ledger quantities per step."
+function window_svg(control, barrier, svg; title)
+    c, b = read_table(control), read_table(barrier)
+    # One shared axis: each variant on its own steps, drawn against time.
+    t = sort!(unique(vcat(Float64.(c[:time]), Float64.(b[:time]))))
+    on(d, k) = begin
+        x, y = Float64.(d[:time]), Float64.(d[k])
+        [y[clamp(searchsortedlast(x, s), 1, length(y))] for s in t]
+    end
+    cum(d) = begin
+        dt = Float64.(d[:dt]) .* YEAR_S
+        lost = cumsum((Float64.(d[:surface_loss_W]) .+ Float64.(d[:heat_pipe_W])) .* dt)
+        Float64.(d[:cumulative_residual_J]) ./ max.(lost, 1.0)
+    end
+    rel(d) = begin
+        x, y = Float64.(d[:time]), cum(d)
+        [y[clamp(searchsortedlast(x, s), 1, length(y))] for s in t]
+    end
+    timeline_svg(
+        svg,
+        t,
+        [
+            (
+                "fração líquida do núcleo",
+                [
+                    ("controle", on(c, :liquid_core), "#d62728"),
+                    ("barreira", on(b, :liquid_core), "#1f77b4"),
+                ],
+            ),
+            (
+                "núcleo → manto efetivo, log10(TW) (por passo)",
+                [
+                    ("controle", tw.(on(c, :core_out_W)), "#d62728"),
+                    ("barreira", tw.(on(b, :core_out_W)), "#1f77b4"),
+                    ("molecular, barreira", tw.(on(b, :core_conductive_W)), "#ff7f0e"),
+                ],
+            ),
+            (
+                "fluxo na superfície (condutivo + heat pipe), log10(TW) (por passo)",
+                [
+                    ("controle", tw.(on(c, :surface_loss_W) .+ on(c, :heat_pipe_W)), "#d62728"),
+                    ("barreira", tw.(on(b, :surface_loss_W) .+ on(b, :heat_pipe_W)), "#1f77b4"),
+                ],
+            ),
+            (
+                "resíduo de energia acumulado / calor perdido acumulado",
+                [("controle", rel(c), "#d62728"), ("barreira", rel(b), "#1f77b4")],
             ),
         ];
         title,

@@ -900,3 +900,41 @@ end
     @test all(r -> r.edges == 1 && r.edge_radii == "0.5", prof.summary)
     @test Set(r.n for r in prof.rows) == Set([16, 24])
 end
+
+# ---- F2 (#2): barreira núcleo–manto (variante core_barrier)
+@testset "Core barrier: conduction only across core–mantle faces" begin
+    # Closed two-layer planet, core diffusivity imposed up to 1e5 m²/s. With
+    # the barrier the core gives the mantle a molecular-scale flux (0.55-0.67
+    # TW against 3e9 TW without it). The sides cancel to rounding of the
+    # internal core exchange: atol 1e-12 of the arithmetic-rule estimate, the
+    # scale of the eddy flux the core cells trade among themselves. Strong
+    # mixing makes the top of the core adiabatic, so it cools during the step
+    # and the effective flux falls up to 15% below the instantaneous molecular
+    # one: 20% bound, and never above it by more than 1e-6.
+    rows = two_layer_sweep(; eddies=[FLOOR, 1.0, 1e3, 1e5], steps=3, barrier=true)
+    for r in rows
+        @test r.model_rule == "zero"
+        @test isapprox(r.core_out_W, r.mantle_in_W; atol=1e-12 * r.arithmetic_total_W)
+        @test 0.8r.molecular_W < r.core_out_W < (1 + 1e-6) * r.molecular_W
+    end
+    p = PhysicalPlanet(; CLOSED..., eddy_across_core=false)
+    c, s = two_layer_state(p, 16)
+    run = device_run(KernelAbstractions.CPU(), s, c; eltype=Float64, physical=p, dt=1.0)
+    L = device_balance!(run)
+    impose_eddy!(run, 1e3)
+    for _ in 1:5
+        device_step!(run)
+    end
+    total = L.scratch[:first][:energy]
+    @test all(
+        r -> abs(r.residual) < 1e-9 * total, filter(r -> r.quantity == "energy", balance_table(L))
+    )
+    # The campaign variant runs to every comparison age with finite outputs;
+    # the default stays the control (checked against 6a66ddc above).
+    rows = compare_case(16, 42, "core_barrier")
+    @test [r.years for r in rows] ≈ COMPARISON_AGES rtol = 1e-9
+    @test all(
+        r -> all(isfinite, (r.heat_flow_TW, r.liquid_core, r.crust_mean_km, r.land_fraction)), rows
+    )
+    @test PhysicalPlanet().eddy_across_core
+end

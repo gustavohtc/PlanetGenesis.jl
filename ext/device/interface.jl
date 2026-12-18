@@ -125,6 +125,8 @@ function interface_record!(log, run, step)
         :boundary_core_eddy_m2s => nf == 0 ? 0.0 : sum(f.Ec) / nf,
         :boundary_mantle_eddy_m2s => nf == 0 ? 0.0 : sum(f.Em) / nf,
         :molecular_W => molecular,
+        # The rule the step itself used on these faces.
+        :model_rule => run.physics.planet.eddy_across_core ? "arithmetic" : "zero",
     )
     for rule in FACE_RULES
         coefficient = capped = eddyT = adiabatic = 0.0

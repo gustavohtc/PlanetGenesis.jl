@@ -140,6 +140,11 @@ Base.@kwdef struct PhysicalPlanet
     # Eddy diffusivity also in solid mantle whose flow is resolved (true, the
     # 6a66ddc control) or only where convection is not resolved (false).
     eddy_where_resolved::Bool = true
+    # Eddy diffusivity across the faces between core cells (metal above one
+    # half) and mantle cells, as the arithmetic mean of both sides (true, the
+    # 6a66ddc control), or none there (false): heat then crosses the
+    # core–mantle boundary by conduction only, whatever the shells say.
+    eddy_across_core::Bool = true
     plate_viscosity::Float64 = 1.0e22 # Pa s, lithosphere weakened by water (mobile lid)
     plate_thickness::Float64 = 1.5e5 # m
     surface::Surface = Surface()

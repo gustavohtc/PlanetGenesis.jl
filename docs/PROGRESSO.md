@@ -1047,3 +1047,32 @@ Somente medição: nenhuma equação física muda. Detalhes em
   - a dependência da grade está na geometria casca × célula, não na
     detecção da borda;
   - a correção estrutural fica para outro PR.
+
+## F2 — Barreira núcleo–manto (issue #2, opção, PR separado)
+
+Detalhes em [`docs/f2/barreira/README.md`](f2/barreira/README.md).
+
+- **A opção.** `PhysicalPlanet(eddy_across_core=false)`, variante
+  `core_barrier`: sem difusividade turbulenta nas faces entre células de
+  núcleo e de manto, onde passa só a condução molecular. O padrão continua o
+  controle (bit a bit).
+- **Semente 42, 32³/48³/64³, até 4,5e9 anos.**
+  - 48³ deixa de congelar.
+  - A dispersão térmica entre as malhas diminui para a semente 42, mas a
+    convergência segue em aberto. Com a barreira, a amplitude da temperatura
+    média passa de 8 K em 1e9 anos para ~140 K em 4,5e9 anos (controle: 907 e
+    464 K). A amplitude do fluxo na superfície em 4,5e9 anos cai de 15,3 para
+    1,2 TW.
+  - Crosta, terra e oceano continuam dependentes da malha, nas duas
+    variantes.
+- **Janela 100–300 Ma em 48³ com o razão.**
+  - O núcleo cede 2,78e29 J com a barreira contra 6,90e30 J no controle.
+  - Com a barreira, o fluxo pela fronteira é ≈ 100% molecular, e o
+    cancelamento entre os lados é de 5e-6.
+  - O fluxo médio na superfície é 150,5 TW contra 1.255,9 TW, e o pico por
+    passo é 200 TW contra 19.619 TW.
+- **Pendente.**
+  - Mais sementes.
+  - O núcleo de 32³ e 48³ não solidifica em 4,5e9 anos com a barreira.
+  - Escolher entre a barreira e a média harmônica, e decidir se vira o
+    padrão.
