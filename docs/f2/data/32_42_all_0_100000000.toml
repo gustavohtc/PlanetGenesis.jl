@@ -1,0 +1,21 @@
+warmup_seconds = 2.97985575
+start_years = 0.0
+steps = 2700
+seed = 42
+wall_seconds = 85.616720541
+until_years = 1.0e8
+resolution = 32
+ages = [1000.0, 100000.0, 1.0e6, 1.0e7, 1.0e8, 3.0e8, 1.0e9, 2.0e9, 3.0e9, 4.5e9]
+variant = "all"
+
+[environment]
+julia = "1.13.3"
+commit = "981bb94"
+device = "Apple M5 Pro"
+dirty = false
+hardware = "Apple M5 Pro"
+
+[switches]
+denudation_time = "1.0e9"
+collapse_method = "sweep"
+eddy_where_resolved = "false"

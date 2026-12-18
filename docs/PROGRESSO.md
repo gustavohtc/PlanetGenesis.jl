@@ -964,3 +964,52 @@ Conclusões:
   não mede a taxa de produção de crosta. A causa, no balanço entre
   produção e destruição (diferenciação, subducção, delaminação, colapso,
   erosão), fica como hipótese para o inventário por operação da F2.
+
+## F2 — Diagnóstico dos balanços (issue #2, primeiro PR)
+
+Somente medição: nenhuma equação física muda, e os estados são idênticos bit
+a bit com o razão ligado e desligado. Detalhes, tabelas, gráficos e dados
+estão em [`docs/f2/README.md`](f2/README.md).
+
+- **Razão.** `device_balance!(run) -> Ledger` usa os ganchos da G1. Por
+  operação, registra:
+  - energia (núcleo e manto) e metal;
+  - H2O, CO2 e N2 por reservatório;
+  - crosta (mapa, produzida, afundada) e basalto fértil.
+
+  Cada registro traz variação, parte explicada (perda na superfície, tubo de
+  calor, radiogênico, crosta afundada) e resíduo. A segregação é um saldo
+  conjunto. Os totais somam só operações de nível 1; as etapas `surface.*`
+  somam exatamente a operação `surface`.
+- **Fronteira núcleo–manto.** A transferência é calculada pelos dois lados,
+  com sinais opostos, e também separada em condução molecular e difusividade
+  turbulenta.
+- **Casos.** Semente 42, commit `981bb94`, Apple M5 Pro com Metal Float32:
+  24³ e 32³ (controle e all) de 0 a 1e8 anos, e 48³ controle de 1e8 a 3e8
+  anos. Execução: `./gpu/julia gpu/balances.jl DIR n semente variante início
+  fim`. Custo do razão: 26–32 ms por passo em 24³ e 32³; 77 ms por passo em
+  48³ (44 sem razão).
+- **Medido:**
+  - Energia, água, carbono e o inventário da crosta fecham com resíduos de
+    1e-6 a 1e-4, com a segregação contada como saldo medido. Atribuir esses
+    resíduos ao Float32 é hipótese.
+  - A segregação em Float32 perde até 0,16% do metal na janela de 48³ (em
+    Float64 conserva em 1e-12).
+  - Congelamento do núcleo de 48³ (1,23e8–1,48e8 anos):
+    - A transferência foi medida e contabilizada; isso não é validação
+      física. Pelas faces o núcleo cede 6,90049e30 J, e o manto recebe
+      6,90052e30 J. A variação do núcleo na condução é ≈ −6,9003e30 J.
+    - Os picos chegam a 3,7e6 TW, depois que a difusividade turbulenta do
+      núcleo sai do piso. A condução molecular é no máximo 2,8% desses
+      picos.
+    - O resíduo de energia é pequeno demais para explicar o congelamento.
+  - A crosta passa de 70 km dentro do passo (produção e advecção, até
+    231 km), mas o colapso a devolve a 70 km no mesmo passo em 24³–48³.
+  - O basalto fértil não se conserva. A refertilização devolve 1,05–2,27× o
+    volume afundado, e a extração durante o oceano de magma consome
+    fertilidade sem formar crosta.
+- **Hipóteses** (a testar em outro PR):
+  - média aritmética da difusividade turbulenta nas faces da fronteira e
+    bordas de camada dependentes da malha;
+  - colapso `:relax` sem passagens em 64³;
+  - resíduos e perda de metal por arredondamento em Float32.
