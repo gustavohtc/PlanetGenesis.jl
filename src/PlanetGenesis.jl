@@ -13,7 +13,9 @@ export device_run,
     Ledger,
     balance_table,
     interface_log!,
-    InterfaceLog
+    InterfaceLog,
+    crust_log!,
+    CrustLog
 export PhysicalPlanet, PhysicalCurve, Isotope, physical_config, physical_state
 export physical_melting, physical_interior, physical_isotopes, pressure_scale, surface_gravity
 export Climate, faint_sun, saturation_pressure, outgoing, surface_temperature, water_split
@@ -28,6 +30,9 @@ export Surface,
     erode,
     differentiate,
     collapse,
+    collapse_replay,
+    crust_excess,
+    crust_capacity,
     smooth_map,
     regassing_rate,
     subduct,

@@ -272,3 +272,38 @@ Each step records:
   the shell under the outermost inner edge).
 """
 function interface_log! end
+
+"""
+    CrustLog
+
+Records of `crust_log!`: `steps` holds one summary per step, `operations`
+one row per surface stage and step, `maps` the crust maps of selected events.
+"""
+mutable struct CrustLog
+    steps::Vector{Any}
+    operations::Vector{Any}
+    maps::Dict{String,Any}
+    scratch::Dict{Symbol,Any}
+end
+
+CrustLog() = CrustLog(Any[], Any[], Dict{String,Any}(), Dict{Symbol,Any}())
+
+"""
+    crust_log!(run; replay_every=1, safety=100_000, stagnation=1000) -> CrustLog
+
+Read-only diagnostics of the crust map of a physical device run through the
+surface stages (`advect`, `subduct`, `collapse`, `erode`, `denude`), from the
+values the stages return (probe hooks). Per stage and step (`operations`):
+largest thickness, the excess above `max_crust` before and after (`raw`,
+what `stranded` sums, and `tolerant`, above `max_crust * 1e-9`, which the
+:relax collapse still moves; see [`crust_excess`](@ref)), the excess the stage
+added and removed pixel by pixel, the total and felsic volumes and the room
+below the limit. The collapse also gives its passes and stop reason; when it
+leaves an excess above the tolerance, every `replay_every`-th such step
+replays the same input map with [`collapse_replay`](@ref) (:relax up to
+`safety` passes with stagnation detection over `stagnation` passes, and
+:sweep). `steps` summarizes each step and `maps` keeps the maps after every
+stage of the first and the largest event after the collapse and after the
+erosion. `scratch[:seconds]` is the time spent in the hooks.
+"""
+function crust_log! end
