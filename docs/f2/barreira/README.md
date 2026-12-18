@@ -72,10 +72,14 @@ barreira no mesmo commit. Os dados estão em `data/`.
 Medido:
 - **48³ não congela.** Com a barreira o núcleo de 48³ fica líquido até
   4,5e9 anos; no controle ele congela entre 1e8 e 3e8 anos.
-- **O estado térmico converge entre as malhas.**
-  - A amplitude da temperatura média em 1e9 anos cai de 907 K para 8 K.
-  - A do fluxo na superfície em 4,5e9 anos cai de 15,3 para 1,2 TW.
-  - A da temperatura no limite núcleo–manto cai de ~950–2070 K para 335 K.
+- **A dispersão térmica entre as malhas diminui para a semente 42.** A
+  convergência térmica **segue em aberto**: é uma semente só, e a dispersão
+  da temperatura média volta a crescer depois de 1e9 anos.
+  - Temperatura média: com a barreira, a amplitude vai de 8 K em 1e9 anos
+    para ~140 K em 4,5e9 anos; no controle era 907 e 464 K.
+  - Fluxo na superfície em 4,5e9 anos: de 15,3 para 1,2 TW.
+  - Temperatura no limite núcleo–manto: de ~950–2070 K para 335 K.
+- **A crosta segue sensível à grade.**
 - **64³** também muda: no controle o núcleo cai para 47% de líquido em
   4,5e9 anos; com a barreira, para 94%. É a única malha em que a barreira
   ainda deixa o núcleo começar a solidificar.

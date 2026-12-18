@@ -1058,9 +1058,11 @@ Detalhes em [`docs/f2/barreira/README.md`](f2/barreira/README.md).
   controle (bit a bit).
 - **Semente 42, 32³/48³/64³, até 4,5e9 anos.**
   - 48³ deixa de congelar.
-  - O estado térmico converge entre as malhas: amplitude da temperatura média
-    em 1e9 anos de 907 K → 8 K, e do fluxo na superfície em 4,5e9 anos de
-    15,3 → 1,2 TW.
+  - A dispersão térmica entre as malhas diminui para a semente 42, mas a
+    convergência segue em aberto. Com a barreira, a amplitude da temperatura
+    média passa de 8 K em 1e9 anos para ~140 K em 4,5e9 anos (controle: 907 e
+    464 K). A amplitude do fluxo na superfície em 4,5e9 anos cai de 15,3 para
+    1,2 TW.
   - Crosta, terra e oceano continuam dependentes da malha, nas duas
     variantes.
 - **Pendente.**
