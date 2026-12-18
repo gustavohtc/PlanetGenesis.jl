@@ -1065,6 +1065,12 @@ Detalhes em [`docs/f2/barreira/README.md`](f2/barreira/README.md).
     1,2 TW.
   - Crosta, terra e oceano continuam dependentes da malha, nas duas
     variantes.
+- **Janela 100–300 Ma em 48³ com o razão.**
+  - O núcleo cede 2,78e29 J com a barreira contra 6,90e30 J no controle.
+  - Com a barreira, o fluxo pela fronteira é ≈ 100% molecular, e o
+    cancelamento entre os lados é de 5e-6.
+  - O fluxo médio na superfície é 150,5 TW contra 1.255,9 TW, e o pico por
+    passo é 200 TW contra 19.619 TW.
 - **Pendente.**
   - Mais sementes.
   - O núcleo de 32³ e 48³ não solidifica em 4,5e9 anos com a barreira.

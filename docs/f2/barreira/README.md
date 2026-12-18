@@ -94,6 +94,52 @@ Medido:
   parede foi praticamente o mesmo (2117 contra 2106 s); em 48³ caiu de 808
   para 547 s.
 
+## Janela 100–300 Ma em 48³ (semente 42): controle × barreira, razão por passo
+
+`balance_case(dir, 48, 42, v; start=1e8, until=3e8)` (razão do #17, Metal
+Float32), com os mesmos cortes de idade da campanha.
+
+- **Controle.** É o do #17: a reexecução neste branch é idêntica, linha a
+  linha, ao `48_42_control_100000000_300000000_steps.csv` de `981bb94` (sem
+  alterações locais). Os dados ficam em `docs/f2/data/` e não são repetidos
+  aqui.
+- **Barreira.** Rodada em `fdbae32` sem alterações locais; os dados ficam em
+  `data/janela_48/`, com o resumo em `window_summary.csv`.
+
+Integrais ponderadas por dt (W × dt somados nos passos), de 1e8 a 3e8 anos:
+
+| grandeza | controle | barreira |
+|---|---|---|
+| passos | 10.741 | 549 |
+| fração líquida do núcleo, 100 → 300 Ma | 0,998 → **0** | 1,000 → 1 |
+| núcleo → manto, lado do núcleo (J) | 6,90049e30 | 2,77779e29 |
+| núcleo → manto, lado do manto (J) | 6,90052e30 | 2,77780e29 |
+| cancelamento (núcleo − manto) / núcleo | −3,2e-6 | −5,1e-6 |
+| parte molecular (J) | 3,78e28 (0,55%) | 2,77780e29 (≈ 100%) |
+| núcleo → manto médio / pico por passo | 1.093 / 3,7e6 TW | 44,0 / 45,7 TW |
+| fluxo na superfície médio (condutivo + heat pipe) | 1.255,9 TW | 150,5 TW |
+| fluxo na superfície, pico por passo | 19.619 TW | 200 TW |
+| heat pipe (J) | 1,31e30 | 1,12e29 |
+| resíduo de energia acumulado final (J) | 6,5e26 | −2,6e26 |
+| maior resíduo acumulado / calor perdido | 8,2e-5 | 2,7e-4 |
+
+![janela 48³](janela_48.svg)
+
+Medido:
+- **Fluxo pela fronteira.** Com a barreira, o fluxo núcleo → manto é a
+  condução molecular: as duas integrais diferem em 5e-6, a mesma ordem do
+  cancelamento entre os lados.
+- **Pico.** O pico de energia do controle (até 3,7e6 TW na fronteira e
+  1,96e4 TW na superfície, por passo) não aparece com a barreira. O gráfico
+  anterior, só com o fluxo superficial nas idades de saída, escondia esse
+  pico.
+- **Cancelamento.** Fica em ~1e-6–1e-5 em Metal Float32 nas duas variantes.
+- **Resíduo acumulado relativo.** É maior com a barreira (2,7e-4 contra
+  8,2e-5) porque o denominador é ~8 vezes menor. Em joules o resíduo final é
+  menor (2,6e26 contra 6,5e26 J).
+- **Tempo.** A barreira levou 43 s de parede contra 847 s do controle, com
+  122 e 168 s de aquecimento até 1e8 anos (a parte sem o razão).
+
 ## Hipóteses e limitações
 
 - **Uma semente só (42).** A convergência do estado térmico entre malhas
