@@ -290,9 +290,10 @@ function resolved_viscosity(run)
     convection_on(run) && !p.eddy_where_resolved ? p.convection_viscosity : Inf
 end
 
-function shell_eddy!(run)
-    ph, s, q = run.phys, run.s, run.phys.q
-    F = float_type(run)
+# Shell means of potential temperature, log viscosity, gravity factor and
+# metal (the radial profile the mixing length works on).
+function shell_means(run)
+    ph, s = run.phys, run.s
     launch(run, potential_temperature!, run.tmp, s.T, ph.gamma)
     launch(
         run,
@@ -334,16 +335,28 @@ function shell_eddy!(run)
         m[k] += metal[g]
     end
     t ./= run.shell_counts
-    isnothing(ph.flow) || (ph.flow.shell_theta = t)
     e ./= run.shell_counts
     f ./= run.shell_counts
     m ./= run.shell_counts
-    # Layer boundaries: the surface and each radius where the shell-mean metal
-    # fraction crosses 1/2 (the core-mantle boundary once a core exists).
+    (; t, e, f, m)
+end
+
+# Eddy diffusivity at each interior shell interface (index k + 1 is between
+# shells k and k + 1) from the shell means, with the layer boundaries (the
+# surface and each radius where the shell-mean metal crosses 1/2), the
+# mixing length and the two limits, for the step and for diagnostics.
+function shell_interfaces(run, means)
+    q = run.phys.q
+    t, e, f, m = means.t, means.e, means.f, means.m
+    K = length(t)
     edges = [k / K for k in 1:(K - 1) if (m[k] - 0.5) * (m[k + 1] - 0.5) < 0]
     push!(edges, 1.0)
     Ts, R, gs, alpha, rho = Float64.((q.Ts, q.R, q.gs, q.alpha, q.rho))
     interface = zeros(K + 1)
+    length_ = zeros(K + 1)
+    viscous = zeros(K + 1)
+    inertial = zeros(K + 1)
+    resolved_ = falses(K + 1)
     for k in 1:(K - 1)
         r = k / K
         excess = max(t[k] - t[k + 1], 0.0) * Ts / (R / K)
@@ -351,15 +364,29 @@ function shell_eddy!(run)
         nu = exp((e[k] + e[k + 1]) / 2) / rho
         l = R * minimum(abs(r - b) for b in edges)
         drive = alpha * g * excess
-        interface[k + 1] = min(drive * l^4 / (18nu), l^2 * sqrt(drive / 16))
+        length_[k + 1] = l
+        viscous[k + 1] = drive * l^4 / (18nu)
+        inertial[k + 1] = l^2 * sqrt(drive / 16)
+        interface[k + 1] = min(viscous[k + 1], inertial[k + 1])
         # Where the mantle flow is resolved (solid silicate at or above the
         # Darcy viscosity floor) it carries the heat itself: an eddy flux on
         # top would count convection twice and smear the plumes away.
         resolved = resolved_viscosity(run)
         if (m[k] + m[k + 1]) / 2 < 0.5 && nu * rho >= resolved
             interface[k + 1] = 0.0
+            resolved_[k + 1] = true
         end
     end
+    (; interface, edges, length=length_, viscous, inertial, resolved=resolved_)
+end
+
+function shell_eddy!(run)
+    ph = run.phys
+    F = float_type(run)
+    means = shell_means(run)
+    isnothing(ph.flow) || (ph.flow.shell_theta = means.t)
+    interface = shell_interfaces(run, means).interface
+    K = length(means.t)
     floor = 1e-12
     for k in 1:K
         # Thermal boundary layers: a cell takes the smaller of its interior

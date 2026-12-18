@@ -811,3 +811,90 @@ end
         @test length(hooked[3].steps) == length(plain[1])
     end
 end
+
+# ---- F2 (#2): interface núcleo–manto (regras de face e camadas)
+include(joinpath(@__DIR__, "interface.jl"))
+
+@testset "Interface log: same physics, same shell profile as the step" begin
+    p = PhysicalPlanet()
+    c = physical_config(p, 16)
+    function trace(backend, F; logged)
+        run = device_run(backend, physical_state(p, c), c; eltype=F, physical=p, dt=1.0)
+        I = logged ? interface_log!(run) : nothing
+        steps = []
+        while run.time < 2e5
+            r = device_step!(run; limit=2e5 - run.time)
+            push!(steps, (r.dt, r.limiter, r.heat_flow))
+            if logged
+                # The per-shell diffusivity the step kept is the relaxation of
+                # the profile's interfaces, exactly.
+                e = I.profiles[end]
+                K = length(e.t)
+                ph = run.phys
+                for k in 1:K
+                    below = k > 1 ? e.interface[k] : Inf
+                    above = k < K ? e.interface[k + 1] : Inf
+                    next = max(min(below, above), 1e-12)
+                    @test ph.shell_eddy[k] == sqrt(max(e.previous[k], 1e-12) * next)
+                end
+            end
+        end
+        f = device_fetch(run)
+        (steps, (f.state.temperature, f.state.metal, f.volatiles.crust, f.volatiles.atmosphere), I)
+    end
+    for (backend, F) in ((MetalBackend(), Float32), (KernelAbstractions.CPU(), Float64))
+        plain = trace(backend, F; logged=false)
+        logged = trace(backend, F; logged=true)
+        @test logged[1] == plain[1]
+        @test all(a == b for (a, b) in zip(logged[2], plain[2]))
+        @test length(logged[3].steps) == length(plain[1]) == length(logged[3].profiles)
+    end
+end
+
+# Tolerances: as in the ledger tests (CPU Float64), the core–mantle sides
+# agree to 1e-13 of the total energy in joules. Face coefficients are exact
+# arithmetic on the imposed values (1e-12 relative). The eddy flux is
+# linear in the imposed diffusivity on the same initial state (1e-9).
+@testset "Two-layer planet: face rules against the imposed core diffusivity" begin
+    rows = two_layer_sweep(; eddies=[FLOOR, 1.0, 1e3, 1e9], steps=2)
+    first_step(E) = only(r for r in rows if r.imposed_core_eddy_m2s == E && r.step == 1)
+    for r in rows
+        @test r.faces > 0 && r.edges == 1 && r.edge_radii == "0.5"
+        # From the hotter core out (after one step of 1e9 m²/s the core can
+        # end colder than the mantle: only the first step is checked).
+        r.step == 1 && @test r.molecular_W > 0
+        # The three rules keep the same molecular term.
+        @test r.zero_total_W == r.molecular_W
+        @test r.zero_coefficient_m2s == 0
+        # Arithmetic: the face takes half the core value when it dominates.
+        E = r.imposed_core_eddy_m2s
+        @test r.arithmetic_coefficient_m2s ≈ (E + FLOOR) / 2 rtol = 1e-12
+        @test r.harmonic_coefficient_m2s ≈ 2E * FLOOR / (E + FLOOR) rtol = 1e-12
+        @test r.arithmetic_total_W ≈ r.molecular_W + r.arithmetic_eddy_W + r.arithmetic_adiabatic_W
+        # The harmonic rule leaves about twice the floor on the face: its
+        # temperature and adiabatic terms stay ~1e-6 of the molecular flux.
+        @test r.harmonic_coefficient_m2s <= 2FLOOR * (1 + 1e-12)
+        @test abs(r.harmonic_total_W - r.molecular_W) < 1e-5 * abs(r.molecular_W)
+    end
+    # The effective (implicit) transfer cancels between the sides and stays
+    # between the molecular and the instantaneous arithmetic estimate.
+    for E in (1.0, 1e3)
+        r = first_step(E)
+        @test r.core_out_W ≈ r.mantle_in_W rtol = 1e-9
+        @test r.molecular_W < r.core_out_W <= r.arithmetic_total_W * (1 + 1e-9)
+    end
+    r = first_step(FLOOR)
+    @test r.core_out_W ≈ r.molecular_W rtol = 1e-6
+    # Linear in the imposed value on the same initial state (dt = 1 yr).
+    a, b = first_step(1.0), first_step(1e3)
+    @test b.arithmetic_eddy_W ≈ 1e3 * a.arithmetic_eddy_W rtol = 1e-9
+    # The per-step cap binds for very large values.
+    big = first_step(1e9)
+    @test big.arithmetic_capped_m2s < big.arithmetic_coefficient_m2s
+end
+
+@testset "Two-layer planet: the boundary is a layer edge on every grid" begin
+    prof = layer_profiles(; grids=(16, 24), widths=(0.0,), steps=1)
+    @test all(r -> r.edges == 1 && r.edge_radii == "0.5", prof.summary)
+    @test Set(r.n for r in prof.rows) == Set([16, 24])
+end
