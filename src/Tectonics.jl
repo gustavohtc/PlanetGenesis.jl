@@ -322,6 +322,105 @@ end
 "Room below `limit` (m³) in a crust map."
 crust_capacity(h, limit, area) = sum(max(limit - h[i], 0.0) * area[i] for i in eachindex(h))
 
+"""
+    crust_distance(h, limit, area) -> (; max_cells, mean_cells, max_km, mean_km, cells, room)
+
+Diagnostics (F2, #2): distance from each pixel with an excess above the
+tolerance (`h > limit (1 + 1e-9)`, what the :relax collapse moves) to the
+nearest pixel with room (`h < limit (1 - 1e-9)`), along the four-neighbour
+grid the :relax collapse uses (east–west wrap, no step across a pole).
+`cells` counts the fewest steps (breadth first); `km` is the shortest path
+with steps of R cos φ Δλ east–west at the pixel latitude and R Δφ north–south
+(Dijkstra; R from the total area). Means are weighted by the excess volume.
+`cells` is the number of pixels with excess and `room` the number with room;
+without room the distances are `Inf`.
+"""
+function crust_distance(h, limit, area)
+    nlat, nlon = size(h)
+    R = sqrt(sum(area) / 4π)
+    ew = [R * cos(pixel_latitude(j, nlat)) * 2π / nlon for j in 1:nlat]
+    ns = R * π / nlat
+    hop = fill(typemax(Int), nlat, nlon)
+    km = fill(Inf, nlat, nlon)
+    queue = Tuple{Int,Int}[]
+    heap = Tuple{Float64,Int,Int}[] # binary min-heap on the distance
+    function push_heap!(x)
+        push!(heap, x)
+        i = length(heap)
+        while i > 1 && heap[i >> 1][1] > heap[i][1]
+            heap[i >> 1], heap[i] = heap[i], heap[i >> 1]
+            i >>= 1
+        end
+    end
+    function pop_heap!()
+        top = heap[1]
+        last = pop!(heap)
+        if !isempty(heap)
+            heap[1] = last
+            i, n = 1, length(heap)
+            while true
+                l, r, m = 2i, 2i + 1, i
+                l <= n && heap[l][1] < heap[m][1] && (m = l)
+                r <= n && heap[r][1] < heap[m][1] && (m = r)
+                m == i && break
+                heap[m], heap[i] = heap[i], heap[m]
+                i = m
+            end
+        end
+        top
+    end
+    room = 0
+    for j in 1:nlat, k in 1:nlon
+        if h[j, k] < limit * (1 - 1e-9)
+            room += 1
+            hop[j, k] = 0
+            km[j, k] = 0.0
+            push!(queue, (j, k))
+            push_heap!((0.0, j, k))
+        end
+    end
+    steps(j, k) = (
+        (j, mod1(k - 1, nlon), ew[j]),
+        (j, mod1(k + 1, nlon), ew[j]),
+        (j - 1, k, ns),
+        (j + 1, k, ns),
+    )
+    i = 1
+    while i <= length(queue)
+        j, k = queue[i]
+        i += 1
+        for (a, b, _) in steps(j, k)
+            1 <= a <= nlat || continue
+            hop[a, b] == typemax(Int) || continue
+            hop[a, b] = hop[j, k] + 1
+            push!(queue, (a, b))
+        end
+    end
+    while !isempty(heap)
+        d, j, k = pop_heap!()
+        d > km[j, k] && continue
+        for (a, b, w) in steps(j, k)
+            1 <= a <= nlat || continue
+            d + w < km[a, b] && (km[a, b] = d + w; push_heap!((d + w, a, b)))
+        end
+    end
+    max_cells, max_km, wc, wk, total, cells = 0.0, 0.0, 0.0, 0.0, 0.0, 0
+    for j in 1:nlat, k in 1:nlon
+        e = h[j, k] - limit
+        e > limit * 1e-9 || continue
+        cells += 1
+        c = hop[j, k] == typemax(Int) ? Inf : Float64(hop[j, k])
+        v = e * area[j, k]
+        max_cells, max_km = max(max_cells, c), max(max_km, km[j, k] / 1e3)
+        wc += v * c
+        wk += v * km[j, k] / 1e3
+        total += v
+    end
+    mean_cells = total > 0 ? wc / total : 0.0
+    mean_km = total > 0 ? wk / total : 0.0
+    (; max_cells, mean_cells, max_km, mean_km, cells, room)
+end
+
 # The 6a66ddc control: the excess goes to the four neighbours until no pixel
 # exceeds the limit. `stagnation` > 0 (diagnostics only) also stops when no
 # room is left: checked before passes 1, 1 + stagnation, 1 + 2stagnation, ...,

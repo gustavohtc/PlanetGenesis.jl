@@ -979,6 +979,10 @@ end
         # matched by time (the log has a row only when the surface runs).
         stranded = Dict(s.time => s.stranded_m3 for s in L.steps)
         @test all(r -> r[:collapse_out_raw_m3] == stranded[r[:time]], C.steps)
+        # The distance to room is measured whenever the collapse input has an
+        # excess above the tolerance, and only then.
+        @test all(r -> (r[:collapse_in_tolerant_m3] > 0) == !isnan(r[:distance_max_cells]), C.steps)
+        @test all(r -> isnan(r[:distance_max_cells]) || r[:distance_max_cells] >= 1, C.steps)
         for r in C.operations
             # Host Float64 maps: the collapse and the erosion conserve the
             # total and felsic volumes to 1e-12 (sums over the map pixels).

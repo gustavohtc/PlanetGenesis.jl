@@ -89,6 +89,16 @@ function crust_hook!(log, run, key::Symbol, stage::Symbol)
         c = run.probe.result
         row[:passes] = c.passes
         row[:reason] = String(c.reason)
+        # Distance the input excess must travel to reach room (F2 #2, 48³).
+        if eb.tolerant > 0
+            started = time()
+            dist = PG.crust_distance(before, limit, area)
+            row[:distance_max_cells] = dist.max_cells
+            row[:distance_mean_cells] = dist.mean_cells
+            row[:distance_max_km] = dist.max_km
+            row[:distance_mean_km] = dist.mean_km
+            row[:distance_seconds] = time() - started
+        end
         if ea.tolerant > 0
             log.scratch[:events] += 1
             if (log.scratch[:events] - 1) % log.scratch[:replay_every] == 0
@@ -141,6 +151,11 @@ function crust_finish!(log, run, step)
         :volume_m3 => ops[end][:volume_after_m3],
     )
     for k in (
+        :distance_max_cells,
+        :distance_mean_cells,
+        :distance_max_km,
+        :distance_mean_km,
+        :distance_seconds,
         :replay_relax_reason,
         :replay_relax_passes,
         :replay_relax_tolerant_m3,
