@@ -1,0 +1,220 @@
+# F2 — Crosta acima do teto em 64³ (issue #2, PR parcial)
+
+Este PR só faz diagnóstico, sem mudar a física: o passo padrão segue igual bit
+a bit (Metal Float32 e CPU Float64), com e sem os registros. A escolha entre
+teto rígido e relaxação física fica para depois destes resultados.
+
+## Pergunta
+
+Na campanha de 64³ (semente 42) o volume acima do teto de 70 km
+(`stranded`) passa de poucos km³ até 1e9 anos para ~1e6 km³ (controle) e
+~1e7 km³ (barreira) em 3e9 anos. Há três explicações possíveis:
+
+1. **Passagens esgotadas.** O `:relax` para nas 2000 passagens antes de
+   acomodar o excesso, mas haveria espaço.
+2. **Falta de espaço.** Não há volume livre abaixo do teto,
+   Σ max(teto − h, 0) × área, para receber o excesso.
+3. **Erosão.** A difusão de espessura depois do colapso recria excesso.
+
+`E_c > 0` sozinho não decide entre elas: o `:relax` ignora excessos até
+teto × 1e-9, mas `stranded` soma todo resíduo positivo.
+
+## O que foi acrescentado
+
+- **`src/Tectonics.jl`**
+  - O colapso devolve o motivo da parada: `:converged`, `:passes` ou
+    `:stagnated` (este só se `stagnation > 0`).
+  - Devolve também as passagens usadas, a capacidade livre e o excesso.
+  - Com `stagnation = 0` (padrão), a aritmética é a mesma de antes.
+  - Funções novas:
+    - `crust_excess(h, teto, área)`: excesso bruto, acima da tolerância,
+      máximo e número de células;
+    - `crust_capacity`: espaço livre abaixo do teto;
+    - `collapse_replay`: repete o colapso no mesmo mapa com `:relax` sem o
+      limite de 2000 passagens (teto de segurança de 1e5 e detecção de
+      estagnação a cada 1000 passagens) e com `:sweep`.
+- **`crust_log!(run; replay_every, safety, stagnation)`**
+  (`ext/device/crust.jl`)
+  - Gancho G1 em cada operação de superfície: avanço do mapa, subducção,
+    colapso, erosão e denudação.
+  - Por operação registra:
+    - espessura máxima antes e depois;
+    - excesso bruto e acima da tolerância, antes e depois;
+    - excesso acrescentado e removido, pixel a pixel;
+    - volume e félsico, antes e depois;
+    - capacidade livre.
+  - Quando o colapso deixa excesso acima da tolerância, a cada
+    `replay_every` eventos refaz o colapso sobre o mapa de entrada.
+  - Guarda mapas de todas as etapas no primeiro e no maior evento de colapso
+    e de erosão.
+- **`gpu/crust.jl`**
+  - Janela de uma variante: aquecimento sem registro até `start`, depois o
+    razão (`device_balance!`) e o registro da crosta até `until`.
+  - Gera CSVs, TOML, a série temporal e os mapas na mesma escala.
+
+## Casos mínimos (CPU Float64, `test/physical.jl`)
+
+**Colapso.** Mapa 64 × 128 com um planalto de espessura e raio dados, teto de
+70 km. Volume e félsico se conservam a 1e-12.
+
+| planalto | `:relax` padrão (2000) | replay sem limite | `:sweep` | conclusão |
+|---|---|---|---|---|
+| 75 km, raio 5 | converge; bruto 0,61 km³ abaixo da tolerância | — | — | `E_c > 0` sem esgotamento |
+| 100 km, raio 15/20 | `:passes` | converge em 4668 / 36 181 passagens | zera o excesso | passagens esgotadas |
+| 120 km, raio 25 / mapa saturado | `:stagnated` | estagna | sobra entrada − capacidade | falta de espaço |
+
+**Erosão.** Passos de 1e6, 1e7 e 1e8 anos, linha polar incluída.
+
+- A partir de um mapa no teto ou abaixo dele, a erosão não cria excesso.
+- Um excesso que já existe ela espalha para os vizinhos: há excesso
+  acrescentado pixel a pixel, mas o excesso total não aumenta (tolerância
+  relativa de 1e-12) e o máximo não sobe.
+
+## Regressão longa: 64³, semente 42, janela 1e9–3e9 anos (Metal)
+
+Comando: `./gpu/julia gpu/crust.jl simulations/f2_crosta 64 42 VARIANTE 1e9 3e9 5`.
+Commit 0fd62b9, árvore limpa, Apple M5 Pro.
+
+- O aquecimento até 1e9 anos roda sem registro.
+- O replay é feito em 1 de cada 5 eventos para limitar o custo. Foram 222 e
+  156 replays.
+
+| | controle | barreira |
+|---|---|---|
+| passos na janela | 1894 | 1224 |
+| colapso `:converged` / `:passes` | 784 / 1110 | 444 / 780 |
+| passos com excesso acima da tolerância após o colapso | 1109 | 780 |
+| replays: relax sem limite converge | 222 / 222 | 156 / 156 |
+| replays: excesso deixado pelo `:sweep` | 0 em todos | 0 em todos |
+| menor razão capacidade livre / excesso de entrada | 14,1 | 15,1 |
+| passagens necessárias no replay, mediana (máx.): 1–2 Ga | 2429 (4576) | 2257 (3891) |
+| idem 2–2,5 Ga | 5669 (10 816) | 8319 (15 528) |
+| idem 2,5–3 Ga | 10 992 (17 601) | 17 996 (21 954) |
+| excesso após o colapso em 3e9 anos | 1,66e6 km³ (máx. 71,9 km) | 1,02e7 km³ (máx. 78,3 km) |
+
+### Diagnóstico
+
+- **Passagens esgotadas: é a causa.**
+  - Todo passo com excesso acima da tolerância depois do colapso parou por
+    `:passes`. Nenhum passo `:converged` deixou excesso acima da tolerância.
+  - Em todos os 378 replays o `:relax` sem limite convergiu e o `:sweep`
+    zerou o excesso.
+  - As passagens necessárias crescem com o tempo, de ~2400 para ~11 000
+    (controle) e ~18 000 (barreira), muito acima das 2000 disponíveis.
+- **Falta de espaço: descartada nesta janela.** O espaço livre abaixo do
+  teto é pelo menos 14 vezes o excesso de entrada do colapso.
+- **Erosão: não é a fonte.**
+  - O excesso no fim do passo é idêntico ao que sai do colapso (a
+    denudação está desligada no controle).
+  - O excesso depois da erosão nunca supera o de saída do colapso (razão
+    máxima de 0,9998 e 0,9987).
+  - O excesso que a erosão acrescenta pixel a pixel é espalhamento do que
+    já existe: 2e4 km³ (controle) e 1e5 km³ (barreira) somados na janela,
+    contra 2,6e6 e 3,8e6 km³ removidos.
+- **De onde vem o excesso que entra no colapso.**
+  - O avanço do mapa (convergência) põe 5,9e11 km³ (controle) e 7,2e11 km³
+    (barreira) acima do teto na janela, somados por passo.
+  - A subducção remove 4e10 km³ e o colapso redistribui 5,5e11 e 6,8e11 km³.
+  - Antes do colapso há picos de até 296 km (controle) e 554 km (barreira).
+- **Onde fica o resíduo.**
+  - No maior evento sobra uma camada fina sobre quase todo o continente
+    saturado: 22 mil de 32 mil células, máximo de 80 km.
+  - Na barreira, as linhas polares concentram 6% do excesso.
+  - O excesso precisa atravessar o continente, já no teto, célula a célula,
+    até achar espaço no oceano. Por isso as passagens necessárias crescem
+    com o tamanho do planalto saturado.
+
+**Hipótese não testada neste PR.** Em 24³–48³ o mesmo continente tem menos
+células a atravessar, e as 2000 passagens bastariam. Isso explicaria por que
+o excesso só aparece em 64³. Testá-la exige a mesma janela nessas malhas.
+
+### Figuras
+
+- **Séries temporais:** [`linha_control.svg`](linha_control.svg) e
+  [`linha_core_barrier.svg`](linha_core_barrier.svg). Painéis:
+  - espessura máxima;
+  - excesso na entrada e na saída do colapso e no fim do passo;
+  - excesso acrescentado pela erosão;
+  - passagens usadas × necessárias × limite;
+  - razão capacidade / excesso;
+  - excesso deixado pelos replays.
+- **Mapas.** Mesma escala de cor, 0–82,1 km, em todos os mapas. Linha de
+  cima: espessura depois da subducção, do colapso e da erosão. Linha de
+  baixo: excesso acima de 70 km.
+  - primeiro evento: [`mapa_control_first_collapse.svg`](mapa_control_first_collapse.svg),
+    [`mapa_core_barrier_first_collapse.svg`](mapa_core_barrier_first_collapse.svg);
+  - maior evento: [`mapa_control_largest_collapse.svg`](mapa_control_largest_collapse.svg),
+    [`mapa_core_barrier_largest_collapse.svg`](mapa_core_barrier_largest_collapse.svg).
+
+### Balanços e tolerâncias
+
+Os dados estão em `data/`.
+
+- **Por passo:** `*_crust_steps.csv`.
+- **Por operação de superfície:** `*_crust_operations.csv.gz`.
+- **Razão:** `*_steps.csv.gz` (por passo) e `*_operations.csv` (acumulado
+  por operação).
+
+| verificação | tolerância | medido (controle / barreira) |
+|---|---|---|
+| volume no colapso, por passo | 1e-12 relativo | 4,0e-16 / 4,2e-16 |
+| félsico no colapso, por passo | 1e-12 relativo | 4,9e-14 / 4,0e-14 |
+| volume na erosão, por passo | 1e-12 relativo | 4,2e-16 / 4,2e-16 |
+| volume no avanço do mapa, por passo | — | 4,2e-16 / 4,4e-16 |
+| `stranded_m3` do razão × bruto após o colapso no registro | igualdade em 16³ (teste); relativo em 64³ | 1,6e-14 / 1,6e-14 |
+| excesso após a erosão ≤ antes | (1 + 1e-12) × antes + 1e-3 m³ | razão máx. 0,9998 / 0,9987 |
+
+Acumulados do razão na janela do controle, por operação:
+
+- `surface.collapse`: crosta −5,5e6 m³ (−2e-14 do inventário);
+- `surface.erode`: crosta +6,2e6 m³ (2e-14);
+- `surface.upload`: −2,7e13 m³ (−1,1e-7), arredondamento Float32 ao voltar ao
+  dispositivo, como antes deste PR;
+- energia: resíduo acumulado −1,0e26 J contra 8,3e30 J no manto (−1,3e-5),
+  vindo de `energy.conduct`, como na F2 anterior.
+
+A barreira dá valores da mesma ordem (`data/*_operations.csv`). O félsico não
+se conserva no avanço do mapa (até 6e-4) nem na subducção, que remove
+crosta. Isso já era assim e está fora do escopo deste PR.
+
+### Custo do gancho
+
+`crust_log_seconds` mede o tempo dentro do gancho, replays incluídos.
+
+| | janela (s) | gancho (s) | só replays (s) | gancho sem replay |
+|---|---|---|---|---|
+| controle | 1270,5 | 290,6 | 260,1 | 30,5 s (3,1% do passo sem gancho) |
+| barreira | 1003,4 | 318,7 | 299,1 | 19,6 s (2,9%) |
+
+Em 16³ na CPU o gancho custa ~5% (1 s de 19,6 s). Sem `crust_log!` o custo
+é zero, porque o gancho não é instalado.
+
+## Testes
+
+- **`test/physical.jl`** (CPU, executado com `julia --project=. test/runtests.jl`):
+  - "F2 (#2): collapse stop reasons, replay and room": 14 testes;
+  - "F2 (#2): erosion does not create excess above the crust limit": 18
+    testes.
+- **`gpu/test.jl`**, bloco `# ---- F2 (#2): crosta acima do teto`:
+  - Metal Float32 e CPU Float64 em 16³ até 1e7 anos são idênticos bit a bit
+    com e sem os registros;
+  - `collapse_out_raw` é igual a `stranded_m3` do razão;
+  - conservação por operação a 1e-12;
+  - a erosão não aumenta o excesso;
+  - tolerante ≤ bruto.
+- **Regressão de 16³ contra 6a66ddc:** o `compare_case` da suíte continua
+  passando.
+
+## Próximo passo (para discussão, fora deste PR)
+
+O diagnóstico aponta passagens esgotadas, não falta de espaço. Há três
+caminhos:
+
+- **Teto rígido.** Aumentar ou adaptar o limite de passagens, ou trocar o
+  `:relax` por um método não local como o `:sweep`, em que o excesso não
+  precisa atravessar o continente célula a célula.
+- **Relaxação física.** Um fluxo lateral da crosta inferior com escala de
+  tempo própria. O excesso acima de 70 km passa a ser estado físico
+  transitório, não erro numérico.
+
+Os dois mudam a física padrão e precisam de aprovação.

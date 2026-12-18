@@ -121,6 +121,22 @@ function crust_timeline_svg(dir, name, svg; title)
                 [("erosão", lgv.(col(:erode_added_m3)), "#2ca02c")],
             ),
             (
+                "passagens do :relax: usadas no passo × necessárias no replay (limite 2000)",
+                [
+                    ("usadas", col(:collapse_passes), "#7f7f7f"),
+                    ("replay sem limite", col(:replay_relax_passes), "#9467bd"),
+                    ("limite", fill(2000.0, length(t)), "#d62728"),
+                ],
+            ),
+            (
+                "replay: espaço livre abaixo do teto / excesso de entrada, log10",
+                [(
+                    "capacidade / entrada",
+                    log10.(col(:replay_capacity_m3) ./ col(:collapse_in_tolerant_m3)),
+                    "#17becf",
+                )],
+            ),
+            (
                 "replay do mesmo mapa: excesso restante, log10(km³)",
                 [
                     (
@@ -152,7 +168,7 @@ function crust_maps_svg(
         grids[s][j, k] = Float64(d[Symbol(s, "_km")][i])
     end
     top = something(hi, maximum(maximum(g) for g in values(grids)))
-    px = 4
+    px = 3
     w, hgt = nlon * px, nlat * px
     io = IOBuffer()
     total_h = 2 * (hgt + 30) + 40
@@ -178,13 +194,23 @@ function crust_maps_svg(
         ))
             y0 = 30 + (row - 1) * (hgt + 30)
             println(io, """<text x="$x0" y="$(y0 + 12)">$title</text>""")
-            for j in 1:nlat, k in 1:nlon
-                v = f(grids[s][j, k])
-                fill = row == 2 && v <= 0 ? "#eeeeee" : ramp((v - a) / (b - a))
-                println(
-                    io,
-                    """<rect x="$(x0 + (k - 1) * px)" y="$(y0 + 16 + (j - 1) * px)" width="$px" height="$px" fill="$fill"/>""",
-                )
+            # Colours quantised to 1/32 of the scale; equal neighbours in a row
+            # are merged into one rectangle to keep the file small.
+            colour(v) = row == 2 && v <= 0 ? "#eeeeee" : ramp(round((v - a) / (b - a) * 32) / 32)
+            for j in 1:nlat
+                k = 1
+                while k <= nlon
+                    fill = colour(f(grids[s][j, k]))
+                    e = k
+                    while e < nlon && colour(f(grids[s][j, e + 1])) == fill
+                        e += 1
+                    end
+                    println(
+                        io,
+                        """<rect x="$(x0 + (k - 1) * px)" y="$(y0 + 16 + (j - 1) * px)" width="$((e - k + 1) * px)" height="$px" fill="$fill"/>""",
+                    )
+                    k = e + 1
+                end
             end
         end
     end

@@ -1076,3 +1076,27 @@ Detalhes em [`docs/f2/barreira/README.md`](f2/barreira/README.md).
   - O núcleo de 32³ e 48³ não solidifica em 4,5e9 anos com a barreira.
   - Escolher entre a barreira e a média harmônica, e decidir se vira o
     padrão.
+
+## F2 — Crosta acima do teto em 64³ (issue #2, PR parcial)
+
+Detalhes em [`docs/f2/crosta/README.md`](f2/crosta/README.md). Só
+diagnóstico: o passo padrão segue igual bit a bit.
+
+- **Instrumentos.**
+  - `crust_log!`: excesso acima do teto e volumes por operação de superfície.
+  - O colapso informa o motivo da parada e as passagens usadas.
+  - Quando o colapso deixa excesso, ele é refeito no mesmo mapa com `:relax`
+    sem limite e com `:sweep`.
+  - Casos mínimos na CPU separam passagens esgotadas de falta de espaço e
+    mostram que a erosão não cria excesso.
+- **64³, semente 42, 1e9–3e9 anos, controle e barreira.**
+  - Todo excesso que sobra é de passagens esgotadas: o colapso parou nas
+    2000 passagens em 1110 e 780 passos.
+  - Nos 378 replays o `:relax` sem limite converge (com até 22 mil
+    passagens) e o `:sweep` zera o excesso.
+  - O espaço livre abaixo do teto é pelo menos 14 vezes o excesso.
+  - A erosão só espalha o excesso que o colapso deixou.
+  - O gancho custa ~3% sem os replays.
+- **Pendente.**
+  - Verificar se 24³–48³ escapam por precisarem de menos passagens.
+  - Escolher entre teto rígido (mais passagens, `:sweep`) e relaxação física.
