@@ -11,7 +11,9 @@ export device_run,
     probe_reset!,
     device_balance!,
     Ledger,
-    balance_table
+    balance_table,
+    interface_log!,
+    InterfaceLog
 export PhysicalPlanet, PhysicalCurve, Isotope, physical_config, physical_state
 export physical_melting, physical_interior, physical_isotopes, pressure_scale, surface_gravity
 export Climate, faint_sun, saturation_pressure, outgoing, surface_temperature, water_split

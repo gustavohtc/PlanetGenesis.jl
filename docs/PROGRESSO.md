@@ -1013,3 +1013,37 @@ estão em [`docs/f2/README.md`](f2/README.md).
     bordas de camada dependentes da malha;
   - colapso `:relax` sem passagens em 64³;
   - resíduos e perda de metal por arredondamento em Float32.
+
+## F2 — Difusividade turbulenta na interface núcleo–manto (issue #2, PR parcial)
+
+Somente medição: nenhuma equação física muda. Detalhes em
+[`docs/f2/interface/README.md`](f2/interface/README.md).
+
+- **`interface_log!(run)`** registra, só lendo o estado:
+  - o perfil de cascas do comprimento de mistura, idêntico ao do passo;
+  - estimativas **instantâneas** do fluxo nas faces núcleo–manto para as
+    regras aritmética (a do modelo), harmônica e zerada, com a condução
+    molecular e a parcela adiabática separadas;
+  - as cascas das células de núcleo nas faces.
+- **Duas camadas** (16³, difusividade imposta no núcleo):
+  - o coeficiente aritmético da face é E_c/2 com o manto no piso, e o fluxo
+    efetivo cresce com ele, saturando acima de ~100 m²/s pela solução
+    implícita;
+  - as regras harmônica e zerada ficam na condução molecular;
+  - Float32 e Float64 concordam.
+- **Grades de 16³ a 48³:** a borda é detectada em todas. Com borda difusa,
+  só 48³ liga a difusividade dentro do núcleo.
+- **Campanha, semente 42, controle, 1e8–1,35e8 anos** (trajetória de 48³
+  idêntica à do #17):
+  - a borda é estável nas três malhas;
+  - em 48³, 26% das faces têm a célula de núcleo uma casca abaixo da casca
+    da borda (0% em 32³ e 64³), e é por elas que a difusividade do núcleo
+    passa à face;
+  - os passos em que isso ocorre levam 99,4% da energia que sai do núcleo;
+  - a difusividade do núcleo liga com diferenças de θ de ~1e-5 entre cascas
+    (limite inercial ∝ √gradiente).
+- **Separação:**
+  - a regra de face é a via de saída;
+  - a dependência da grade está na geometria casca × célula, não na
+    detecção da borda;
+  - a correção estrutural fica para outro PR.

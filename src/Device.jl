@@ -227,3 +227,48 @@ radiogenic and segregation power (W), the liquid fraction of the core and the
 step's energy residual (`residual_J`).
 """
 function device_balance! end
+
+"""
+    InterfaceLog
+
+Records of `interface_log!`: `steps` holds one summary per step and
+`profiles` the shell profile the mixing length used in that step.
+"""
+mutable struct InterfaceLog
+    steps::Vector{Any}
+    profiles::Vector{Any}
+    scratch::Dict{Symbol,Any}
+end
+
+InterfaceLog() = InterfaceLog(Any[], Any[], Dict())
+
+"""
+    interface_log!(run; threshold=0.5) -> InterfaceLog
+
+Read-only diagnostics of the core–mantle interface of a physical device run
+(cells with metal above `threshold` are the core), through the probe hooks.
+Each step records:
+
+- `profiles[i]`: the shell means (`t` potential temperature, `e` log
+  viscosity, `f` gravity factor, `m` metal), the layer boundaries (`edges`,
+  where the shell-mean metal crosses 1/2, plus the surface) and, per shell
+  interface, the mixing length, the viscous and inertial limits, whether the
+  flow is resolved there and the interface diffusivity (m²/s), exactly as the
+  step computes them; `previous` is the relaxed per-shell value it starts from;
+- `steps[i]`: over the core–mantle faces, the molecular flux and, for three
+  face rules of the eddy diffusivity (`arithmetic`, the model's mean;
+  `harmonic`; `zero` across the boundary), the mean face coefficient
+  (`_coefficient_m2s`), the coefficient after the per-step cap
+  (`_capped_m2s`), and the eddy flux split into its temperature
+  (`_eddy_W`) and adiabatic (`_adiabatic_W`) terms and the total (W, out of
+  the core). These are **instantaneous** explicit estimates from the state
+  the conduction stage starts with: the implicit solve changes the gradient
+  during the step, so the effective flux (the ledger's `core_out_W`) differs.
+  Also the mean eddy diffusivity of the core and of both sides of the faces,
+  the inner layer boundaries and the largest interface diffusivity inside
+  the metal-rich shells with its mixing length, and the shells of the core
+  cells on the boundary faces (`boundary_shells`, `boundary_shell_eddy_m2s`,
+  `edge_shell`, `deep_boundary_fraction`: faces whose core cell lies below
+  the shell under the outermost inner edge).
+"""
+function interface_log! end

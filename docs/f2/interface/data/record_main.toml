@@ -1,0 +1,39 @@
+two_layer_Float32_seconds = 7.386179959
+two_layer_Float64_seconds = 13.705718333
+layer_profiles_seconds = 241.74156625
+
+[environment]
+julia = "1.13.3"
+commit = "5da615f"
+device = "Apple M5 Pro"
+dirty = false
+hardware = "Apple M5 Pro"
+
+[parameters]
+variant = "control"
+event_until_years = 1.35e8
+two_layer_eddies = [1.0e-12, 1.0e-6, 0.001, 0.1, 1.0, 10.0, 100.0, 1000.0, 10000.0, 100000.0]
+event_start_years = 1.0e8
+ages = [1000.0, 100000.0, 1.0e6, 1.0e7, 1.0e8, 3.0e8, 1.0e9, 2.0e9, 3.0e9, 4.5e9]
+seed = 42
+
+[event_32]
+warmup_seconds = 323.100844875
+wall_seconds = 2.18194075
+first_core_eddy_step = 0
+steps = 60
+first_core_eddy_years = 0.0
+
+[event_48]
+warmup_seconds = 2240.140971208
+wall_seconds = 7384.573050708
+first_core_eddy_step = 112
+steps = 9036
+first_core_eddy_years = 1.2336270206064384e8
+
+[event_64]
+warmup_seconds = 1941.296121916
+wall_seconds = 39.296138375
+first_core_eddy_step = 1
+steps = 251
+first_core_eddy_years = 1.0027271398329222e8
