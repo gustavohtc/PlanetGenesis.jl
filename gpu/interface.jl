@@ -212,3 +212,71 @@ elseif abspath(PROGRAM_FILE) == @__FILE__
     )
     open(io -> TOML.print(io, record), joinpath(dir, "record.toml"), "w")
 end
+
+# Charts (SVG via `timeline_svg`).
+lg(x) = log10(max(abs(Float64(x)), 1e-30))
+tw(w) = log10(max(Float64(w) / 1e12, 1e-3))
+
+"Experiment 1 chart: transfer against the imposed core diffusivity (first step)."
+function two_layer_svg(csv, svg)
+    d = read_table(csv)
+    keep = findall(==(1.0), Float64.(d[:step]))
+    E = lg.(d[:imposed_core_eddy_m2s][keep])
+    col(k) = Float64.(d[k][keep])
+    timeline_svg(
+        svg,
+        E,
+        [
+            (
+                "coeficiente de face, log10(m²/s)",
+                [
+                    ("aritmética (modelo)", lg.(col(:arithmetic_coefficient_m2s)), "#d62728"),
+                    ("harmônica", lg.(col(:harmonic_coefficient_m2s)), "#1f77b4"),
+                ],
+            ),
+            (
+                "núcleo → manto, log10(TW) (zerada = molecular)",
+                [
+                    ("efetivo (implícito, razão)", tw.(col(:core_out_W)), "#000000"),
+                    ("instantâneo, aritmética", tw.(col(:arithmetic_total_W)), "#d62728"),
+                    ("instantâneo, harmônica", tw.(col(:harmonic_total_W)), "#1f77b4"),
+                    ("condução molecular", tw.(col(:molecular_W)), "#ff7f0e"),
+                ],
+            ),
+        ];
+        title="Duas camadas 16³ (CPU Float64), primeiro passo, contra a difusividade imposta no núcleo",
+        unit="log10(m²/s)",
+    )
+end
+
+"Experiment 3 chart: one grid's window."
+function event_svg(csv, svg; title)
+    d = read_table(csv)
+    t = Float64.(d[:time])
+    col(k) = Float64.(d[k])
+    timeline_svg(
+        svg,
+        t,
+        [
+            ("fração líquida do núcleo", [("núcleo", col(:liquid_core), "#1f77b4")]),
+            (
+                "difusividade turbulenta, log10(m²/s)",
+                [
+                    ("média no núcleo", lg.(col(:core_eddy_m2s)), "#8c564b"),
+                    ("células do núcleo nas faces", lg.(col(:boundary_core_eddy_m2s)), "#d62728"),
+                    ("células do manto nas faces", lg.(col(:boundary_mantle_eddy_m2s)), "#2ca02c"),
+                ],
+            ),
+            (
+                "núcleo → manto, log10(TW)",
+                [
+                    ("efetivo (implícito, razão)", tw.(col(:core_out_W)), "#000000"),
+                    ("instantâneo, aritmética", tw.(col(:arithmetic_total_W)), "#d62728"),
+                    ("instantâneo, harmônica", tw.(col(:harmonic_total_W)), "#1f77b4"),
+                    ("condução molecular (= zerada)", tw.(col(:molecular_W)), "#ff7f0e"),
+                ],
+            ),
+        ];
+        title,
+    )
+end

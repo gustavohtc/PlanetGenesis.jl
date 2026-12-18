@@ -1,0 +1,21 @@
+[shells_32]
+warmup_seconds = 51.236742917
+wall_seconds = 2.384089917
+steps = 45
+
+[environment]
+julia = "1.13.3"
+commit = "e44e7fa"
+device = "Apple M5 Pro"
+dirty = false
+hardware = "Apple M5 Pro"
+
+[shells_48]
+warmup_seconds = 221.374426833
+wall_seconds = 99.851948916
+steps = 1443
+
+[shells_64]
+warmup_seconds = 6442.159870375
+wall_seconds = 1181.642390417
+steps = 122
