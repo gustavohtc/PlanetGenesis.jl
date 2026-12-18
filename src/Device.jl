@@ -266,6 +266,9 @@ Each step records:
   during the step, so the effective flux (the ledger's `core_out_W`) differs.
   Also the mean eddy diffusivity of the core and of both sides of the faces,
   the inner layer boundaries and the largest interface diffusivity inside
-  the metal-rich shells with its mixing length.
+  the metal-rich shells with its mixing length, and the shells of the core
+  cells on the boundary faces (`boundary_shells`, `boundary_shell_eddy_m2s`,
+  `edge_shell`, `deep_boundary_fraction`: faces whose core cell lies below
+  the shell under the outermost inner edge).
 """
 function interface_log! end

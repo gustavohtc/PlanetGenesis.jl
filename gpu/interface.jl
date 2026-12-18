@@ -160,7 +160,20 @@ function selected_profiles(
     rows, on
 end
 
-if abspath(PROGRAM_FILE) == @__FILE__
+if abspath(PROGRAM_FILE) == (@__FILE__) && length(ARGS) == 2 && ARGS[2] == "shells"
+    # Short windows to 1.25e8 yr: where the core cells of the boundary faces sit.
+    dir = ARGS[1]
+    mkpath(dir)
+    record = Dict{String,Any}("environment" => environment())
+    for n in (32, 48, 64)
+        w = event_window(n; until=1.25e8)
+        write_table(joinpath(dir, "shells_$(n)_steps.csv"), w.steps)
+        record["shells_$(n)"] = Dict(
+            "steps" => length(w.steps), "warmup_seconds" => w.warm, "wall_seconds" => w.wall
+        )
+    end
+    open(io -> TOML.print(io, record), joinpath(dir, "record.toml"), "w")
+elseif abspath(PROGRAM_FILE) == @__FILE__
     dir = ARGS[1]
     mkpath(dir)
     env = environment()

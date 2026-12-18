@@ -860,6 +860,8 @@ end
     first_step(E) = only(r for r in rows if r.imposed_core_eddy_m2s == E && r.step == 1)
     for r in rows
         @test r.faces > 0 && r.edges == 1 && r.edge_radii == "0.5"
+        # Sharp boundary: every core cell on the faces lies in the edge shell.
+        @test r.edge_shell == 4 && r.deep_boundary_fraction == 0
         # From the hotter core out (after one step of 1e9 m²/s the core can
         # end colder than the mantle: only the first step is checked).
         r.step == 1 && @test r.molecular_W > 0

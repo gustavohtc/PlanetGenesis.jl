@@ -17,6 +17,13 @@ function PG.interface_log!(run::DeviceRun; threshold::Real=0.5)
     log = PG.InterfaceLog()
     log.scratch[:mask] = Array(run.mask) .!= 0x00
     log.scratch[:threshold] = Float64(threshold)
+    # Shell of every cell, as the step groups them (radius groups → shells).
+    perm, starts = Array(run.perm), Array(run.starts)
+    shell = zeros(Int, size(log.scratch[:mask]))
+    for g in 1:(run.groups), k in starts[g]:(starts[g + 1] - 1)
+        shell[perm[k]] = run.group_shell[g]
+    end
+    log.scratch[:shell] = shell
     push!(p.hooks, (r, key, stage) -> interface_hook!(log, r, key, stage))
     log
 end
@@ -24,7 +31,8 @@ end
 # Core–mantle faces of the current state: per face the harmonic molecular
 # conductivity (W/m/K), the temperature and adiabatic-offset jumps (core
 # minus mantle, dimensionless) and the eddy diffusivities of both cells.
-function boundary_faces(mask::BitArray{3}, M, T, K, E, G, n, threshold)
+function boundary_faces(mask::BitArray{3}, M, T, K, E, G, n, threshold, shell::Array{Int,3})
+    cs = Int[] # shell of the core cell
     kh = Float64[]
     dT = Float64[]
     dG = Float64[]
@@ -45,6 +53,7 @@ function boundary_faces(mask::BitArray{3}, M, T, K, E, G, n, threshold)
                 continue
             end
             a, b = Float64(K[c]), Float64(K[m])
+            push!(cs, shell[c])
             push!(kh, 2a * b / (a + b))
             push!(dT, Float64(T[c]) - Float64(T[m]))
             push!(dG, Float64(G[c]) - Float64(G[m]))
@@ -52,7 +61,7 @@ function boundary_faces(mask::BitArray{3}, M, T, K, E, G, n, threshold)
             push!(Em, Float64(E[m]))
         end
     end
-    (; kh, dT, dG, Ec, Em)
+    (; kh, dT, dG, Ec, Em, cs)
 end
 
 function interface_hook!(log, run, key::Symbol, stage::Symbol)
@@ -79,6 +88,7 @@ function interface_hook!(log, run, key::Symbol, stage::Symbol)
             Array(ph.gamma),
             run.n,
             log.scratch[:threshold],
+            log.scratch[:shell],
         )
         M = Array(s.metal)
         E = Array(ph.eddy)
@@ -147,6 +157,20 @@ function interface_record!(log, run, step)
     end
     record[:core_interface_max_m2s] = best[1]
     record[:core_mixing_length_m] = best[2]
+    # Shells of the core cells on the boundary faces: the layer edge is set
+    # by shell means, the faces by cell metal. Counts and mean eddy
+    # diffusivity per shell, and the share of faces whose core cell lies
+    # below the shell under the inner edge (where the diffusivity can be on).
+    shells = sort!(unique(f.cs))
+    count_(k) = count(==(k), f.cs)
+    mean_(k) = sum(f.Ec[i] for i in 1:nf if f.cs[i] == k) / count_(k)
+    record[:boundary_shells] = join(("$k:$(count_(k))" for k in shells), ";")
+    record[:boundary_shell_eddy_m2s] = join(
+        ("$k:$(round(mean_(k); sigdigits=3))" for k in shells), ";"
+    )
+    edge_shell = isempty(inner) ? K : round(Int, maximum(inner) * K)
+    record[:edge_shell] = edge_shell
+    record[:deep_boundary_fraction] = nf == 0 ? 0.0 : count(<(edge_shell), f.cs) / nf
     push!(log.steps, (; (k => record[k] for k in sort!(collect(keys(record)); by=string))...))
     push!(log.profiles, (; time=run.time, pr...))
     nothing
