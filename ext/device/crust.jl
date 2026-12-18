@@ -6,6 +6,9 @@ function PG.crust_log!(
     run::DeviceRun; replay_every::Integer=1, safety::Integer=100_000, stagnation::Integer=1000
 )
     isnothing(run.phys) && throw(ArgumentError("the crust log needs the physical mode"))
+    replay_every > 0 || throw(ArgumentError("replay_every must be positive"))
+    safety > 0 || throw(ArgumentError("safety must be positive"))
+    stagnation >= 0 || throw(ArgumentError("stagnation must be >= 0"))
     p = isnothing(run.probe) ? PG.device_probe!(run, PG.Probe(; timing=false)) : run.probe
     log = PG.CrustLog()
     log.scratch[:replay_every] = Int(replay_every)

@@ -304,6 +304,8 @@ replays the same input map with [`collapse_replay`](@ref) (:relax up to
 `safety` passes with stagnation detection over `stagnation` passes, and
 :sweep). `steps` summarizes each step and `maps` keeps the maps after every
 stage of the first and the largest event after the collapse and after the
-erosion. `scratch[:seconds]` is the time spent in the hooks.
+erosion. `scratch[:seconds]` is the time spent in the hooks. `replay_every`
+and `safety` must be positive and `stagnation` non-negative (checked before
+the hook is installed).
 """
 function crust_log! end

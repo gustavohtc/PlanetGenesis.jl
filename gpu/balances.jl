@@ -94,7 +94,9 @@ function read_table(path)
 end
 
 # Stacked time series (SVG, no plotting package): each panel is a list of
-# (label, values, colour) against `time` (years, linear axis).
+# (label, values, colour) against `time` (years, linear axis); a fourth
+# element `:points` draws each finite sample as a dot instead of a line.
+# Non-finite values (unmeasured samples) are never drawn.
 function timeline_svg(path, time, panels; title="", width=760, panel_height=170, unit="anos")
     left, right, top, gap = 70, 20, 40, 40
     height = top + length(panels) * (panel_height + gap)
@@ -129,6 +131,20 @@ function timeline_svg(path, time, panels; title="", width=760, panel_height=170,
         )
         println(io, "<text x='$(left + 5)' y='$(y0 - 5)'>$ylabel</text>")
         for (j, (label, values, colour)) in enumerate(series)
+            if length(series[j]) >= 4 && series[j][4] === :points
+                for (t, v) in zip(time, values)
+                    isfinite(v) || continue
+                    println(
+                        io,
+                        "<circle cx='$(round(x(t); digits=1))' cy='$(round(y(v); digits=1))' r='1.6' fill='$colour'/>",
+                    )
+                end
+                println(
+                    io,
+                    "<text x='$(width - right - 230)' y='$(y0 + 14 + 13(j - 1))' fill='$colour'>$label</text>",
+                )
+                continue
+            end
             pts = join(
                 (
                     "$(round(x(t); digits=1)),$(round(y(v); digits=1))" for

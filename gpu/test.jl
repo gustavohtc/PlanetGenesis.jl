@@ -961,6 +961,13 @@ end
             C,
         )
     end
+    # Invalid settings are refused before the hook is installed.
+    let run = device_run(KernelAbstractions.CPU(), physical_state(p, c), c; physical=p, dt=1.0)
+        for kw in ((; replay_every=0), (; replay_every=-1), (; safety=0), (; stagnation=-1))
+            @test_throws ArgumentError crust_log!(run; kw...)
+        end
+        @test isnothing(run.probe) || isempty(run.probe.hooks)
+    end
     for (backend, F) in ((MetalBackend(), Float32), (KernelAbstractions.CPU(), Float64))
         plain = trace(backend, F; logged=false)
         hooked = trace(backend, F; logged=true)

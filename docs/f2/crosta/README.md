@@ -24,8 +24,15 @@ teto × 1e-9, mas `stranded` soma todo resíduo positivo.
 - **`src/Tectonics.jl`**
   - O colapso devolve o motivo da parada: `:converged`, `:passes` ou
     `:stagnated` (este só se `stagnation > 0`).
-  - Devolve também as passagens usadas, a capacidade livre e o excesso.
+  - Devolve também as passagens executadas. A varredura final, que não move
+    nada, conta. A passagem interrompida pela verificação de estagnação não
+    conta.
+  - Com `diagnostics=true` devolve também a capacidade livre e o excesso. Sem
+    essa opção (padrão) as duas varreduras extras do mapa não rodam: o
+    resultado traz `capacity = NaN` e `excess = nothing`.
   - Com `stagnation = 0` (padrão), a aritmética é a mesma de antes.
+  - A estagnação é verificada antes das passagens 1, 1 + s, 1 + 2s… Com
+    intervalo s, um mapa saturado para depois de exatamente s passagens.
   - Funções novas:
     - `crust_excess(h, teto, área)`: excesso bruto, acima da tolerância,
       máximo e número de células;
@@ -35,6 +42,8 @@ teto × 1e-9, mas `stranded` soma todo resíduo positivo.
       estagnação a cada 1000 passagens) e com `:sweep`.
 - **`crust_log!(run; replay_every, safety, stagnation)`**
   (`ext/device/crust.jl`)
+  - Recusa `replay_every ≤ 0`, `safety ≤ 0` e `stagnation < 0` antes de
+    instalar o gancho.
   - Gancho G1 em cada operação de superfície: avanço do mapa, subducção,
     colapso, erosão e denudação.
   - Por operação registra:
@@ -131,7 +140,11 @@ o excesso só aparece em 64³. Testá-la exige a mesma janela nessas malhas.
 ### Figuras
 
 - **Séries temporais:** [`linha_control.svg`](linha_control.svg) e
-  [`linha_core_barrier.svg`](linha_core_barrier.svg). Painéis:
+  [`linha_core_barrier.svg`](linha_core_barrier.svg), regeneradas dos CSVs
+  existentes. As séries dos replays mostram só os passos com replay, como
+  pontos. O título dá a amostragem (1 a cada 5 eventos), o limite de
+  segurança (100 000 passagens) e o intervalo de estagnação (1000). Um
+  excesso medido igual a zero aparece no piso de 1e-6 km³. Painéis:
   - espessura máxima;
   - excesso na entrada e na saída do colapso e no fim do passo;
   - excesso acrescentado pela erosão;
@@ -179,23 +192,43 @@ crosta. Isso já era assim e está fora do escopo deste PR.
 
 ### Custo do gancho
 
-`crust_log_seconds` mede o tempo dentro do gancho, replays incluídos.
+`crust_log_seconds` mede o tempo dentro do gancho, replays incluídos. Não
+inclui o custo das varreduras extras, descrito no fim desta seção.
 
 | | janela (s) | gancho (s) | só replays (s) | gancho sem replay |
 |---|---|---|---|---|
 | controle | 1270,5 | 290,6 | 260,1 | 30,5 s (3,1% do passo sem gancho) |
 | barreira | 1003,4 | 318,7 | 299,1 | 19,6 s (2,9%) |
 
-Em 16³ na CPU o gancho custa ~5% (1 s de 19,6 s). Sem `crust_log!` o custo
-é zero, porque o gancho não é instalado.
+Em 16³ na CPU o gancho custa ~5% (1 s de 19,6 s).
+
+**Varreduras extras no colapso.** Em 72b1a04 o colapso calculava sempre,
+mesmo sem registro, a capacidade (`crust_capacity`) e o excesso de saída
+(`crust_excess`). São duas varreduras do mapa, fora do cronômetro do gancho.
+
+- No mapa de 64³ (128 × 256) elas custam 0,041 ms por passo, ~0,08 s nos
+  1894 passos da janela do controle.
+- O colapso com 2000 passagens leva 0,53 s por passo, sem diferença
+  mensurável com e sem as duas varreduras.
+- Agora elas só rodam com `diagnostics=true`, nos replays e nos testes.
+- Sem `crust_log!`, o caminho padrão não faz nenhuma varredura nova do mapa: o que resta são testes de opção (`diagnostics`, `stagnation`).
+
+As janelas desta página rodaram em 72b1a04, com as varreduras. Como elas não
+mudam os mapas, os resultados valem igualmente para o código atual.
 
 ## Testes
 
 - **`test/physical.jl`** (CPU, executado com `julia --project=. test/runtests.jl`):
-  - "F2 (#2): collapse stop reasons, replay and room": 14 testes;
+  - "F2 (#2): collapse stop reasons, replay and room": motivos de parada,
+    replay e espaço; estagnação com intervalos 1, 2 e 5 num mapa saturado
+    (para após exatamente esse número de passagens); caso convergente com
+    intervalos 1 e 2 (mesmas passagens e mapas sem verificação); limite de
+    passagens; caminho padrão sem as varreduras extras;
   - "F2 (#2): erosion does not create excess above the crust limit": 18
     testes.
 - **`gpu/test.jl`**, bloco `# ---- F2 (#2): crosta acima do teto`:
+  - configurações inválidas de `crust_log!` são recusadas antes de instalar
+    o gancho;
   - Metal Float32 e CPU Float64 em 16³ até 1e7 anos são idênticos bit a bit
     com e sem os registros;
   - `collapse_out_raw` é igual a `stranded_m3` do razão;

@@ -290,7 +290,7 @@ end
     # tolerance (limit * 1e-9) remains, so raw excess alone is no proof of
     # exhaustion.
     h = plateau(7.5e4, 5)
-    c = collapse(h, h, s, area)
+    c = collapse(h, h, s, area; diagnostics=true)
     @test c.reason === :converged && c.passes < 2000
     @test c.excess.tolerant == 0 && 0 < c.excess.raw == c.stranded
     @test c.excess.max <= L * 1e-9
@@ -298,7 +298,7 @@ end
     # Larger plateau: the 2000 passes run out; without the limit :relax
     # converges and :sweep leaves nothing either: exhaustion.
     h = plateau(1.0e5, 20)
-    c = collapse(h, h, s, area)
+    c = collapse(h, h, s, area; diagnostics=true)
     @test c.reason === :passes && c.passes == 2000 && c.excess.tolerant > 0
     r = collapse_replay(h, h, s, area; safety=100_000, stagnation=1000)
     @test r.relax.reason === :converged && r.relax.passes > 2000
@@ -316,7 +316,32 @@ end
     # The default collapse is unchanged by the diagnostics: same maps as
     # with an explicit stagnation check switched off.
     h = plateau(9.0e4, 15)
-    @test collapse(h, h, s, area).h == PlanetGenesis.collapse_relax(h, h, s, area; stagnation=0).h
+    c = collapse(h, h, s, area)
+    @test c.h == PlanetGenesis.collapse_relax(h, h, s, area; stagnation=0).h
+    # Without diagnostics=true the extra map sweeps are skipped.
+    @test isnan(c.capacity) && isnothing(c.excess)
+    @test c.h == collapse(h, h, s, area; diagnostics=true).h
+    # Stagnation every 1 and every 2 passes, counting executed passes only.
+    # Saturated map: every pixel above the limit, so no pass lowers the
+    # excess; the check before pass 1 + interval stops it after `interval`
+    # executed passes.
+    sat = fill(L + 1.0e3, 64, 128)
+    for every in (1, 2, 5)
+        r = PlanetGenesis.collapse_relax(sat, sat, s, area; passes=100, stagnation=every)
+        @test r.reason === :stagnated && r.passes == every
+        @test conserved(r.h, sat)
+    end
+    # The convergent case: the check never stops it, and the passes (the
+    # last scan that moves nothing included) match the run without checks.
+    h = plateau(7.5e4, 5)
+    plain = PlanetGenesis.collapse_relax(h, h, s, area)
+    for every in (1, 2)
+        r = PlanetGenesis.collapse_relax(h, h, s, area; stagnation=every)
+        @test r.reason === :converged && r.passes == plain.passes && r.h == plain.h
+    end
+    # Out of passes: exactly `passes` executed.
+    @test PlanetGenesis.collapse_relax(sat, sat, s, area; passes=7).passes == 7
+    @test_throws ArgumentError PlanetGenesis.collapse_relax(h, h, s, area; stagnation=-1)
 end
 
 @testset "F2 (#2): erosion does not create excess above the crust limit" begin

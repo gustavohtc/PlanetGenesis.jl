@@ -1096,7 +1096,7 @@ diagnóstico: o passo padrão segue igual bit a bit.
     passagens) e o `:sweep` zera o excesso.
   - O espaço livre abaixo do teto é pelo menos 14 vezes o excesso.
   - A erosão só espalha o excesso que o colapso deixou.
-  - O gancho custa ~3% sem os replays.
+  - O gancho custa ~3% sem os replays; o caminho padrão não faz varreduras novas do mapa.
 - **Pendente.**
   - Verificar se 24³–48³ escapam por precisarem de menos passagens.
   - Escolher entre teto rígido (mais passagens, `:sweep`) e relaxação física.

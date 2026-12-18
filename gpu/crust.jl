@@ -15,6 +15,8 @@ function crust_window(
     ages=LONG_AGES,
     backend=MetalBackend(),
     replay_every=1,
+    safety=100_000,
+    stagnation=1000,
 )
     mkpath(dir)
     name = "$(n)_$(seed)_$(variant)_$(round(Int, start))_$(round(Int, until))"
@@ -27,7 +29,7 @@ function crust_window(
     advance!(run, start, ages)
     warm = (time_ns() - t0) / 1e9
     L = device_balance!(run)
-    C = crust_log!(run; replay_every)
+    C = crust_log!(run; replay_every, safety, stagnation)
     results = NamedTuple[]
     t1 = time_ns()
     advance!(
@@ -72,6 +74,8 @@ function crust_window(
         "wall_seconds" => wall,
         "crust_log_seconds" => C.scratch[:seconds],
         "replay_every" => replay_every,
+        "replay_safety_passes" => safety,
+        "replay_stagnation_passes" => stagnation,
         "events" => C.scratch[:events],
         "maps" => Dict(
             k => Dict("step" => v.step, "time" => v.time, "value_m3" => v.value) for
@@ -86,8 +90,16 @@ end
 lgv(x) = log10(max(Float64(x) / 1e9, 1e-6)) # m³ → log10 km³ (floor 1e-6 km³)
 
 "Time series of a window: thickness, excess after collapse and erosion, replay."
+# Replay series are drawn only where a replay was run (NaN elsewhere): as dots,
+# with the sampling and the safety limit in the panel titles. Runs written
+# before these keys were recorded used the crust_log! defaults.
 function crust_timeline_svg(dir, name, svg; title)
     d = read_table(joinpath(dir, "$(name)_crust_steps.csv"))
+    rec = TOML.parsefile(joinpath(dir, "$(name).toml"))
+    every = rec["replay_every"]
+    safety = get(rec, "replay_safety_passes", 100_000)
+    stagnation = get(rec, "replay_stagnation_passes", 1000)
+    sampled = "replay em 1 a cada $every eventos, relax até $safety passagens, estagnação a cada $stagnation"
     t = Float64.(d[:time])
     col(k) = Float64.(d[k])
     timeline_svg(
@@ -124,35 +136,28 @@ function crust_timeline_svg(dir, name, svg; title)
                 "passagens do :relax: usadas no passo × necessárias no replay (limite 2000)",
                 [
                     ("usadas", col(:collapse_passes), "#7f7f7f"),
-                    ("replay sem limite", col(:replay_relax_passes), "#9467bd"),
+                    ("replay sem limite (amostras)", col(:replay_relax_passes), "#9467bd", :points),
                     ("limite", fill(2000.0, length(t)), "#d62728"),
                 ],
             ),
             (
-                "replay: espaço livre abaixo do teto / excesso de entrada, log10",
+                "replay: espaço livre abaixo do teto / excesso de entrada, log10 (amostras)",
                 [(
                     "capacidade / entrada",
                     log10.(col(:replay_capacity_m3) ./ col(:collapse_in_tolerant_m3)),
                     "#17becf",
+                    :points,
                 )],
             ),
             (
-                "replay do mesmo mapa: excesso restante, log10(km³)",
+                "replay: excesso restante acima da tolerância, log10(km³), zero medido no piso 1e-6 (amostras)",
                 [
-                    (
-                        "relax sem limite",
-                        lgv.(map(x -> isnan(x) ? 0.0 : x, col(:replay_relax_tolerant_m3))),
-                        "#9467bd",
-                    ),
-                    (
-                        "sweep",
-                        lgv.(map(x -> isnan(x) ? 0.0 : x, col(:replay_sweep_tolerant_m3))),
-                        "#8c564b",
-                    ),
+                    ("relax sem limite", lgv.(col(:replay_relax_tolerant_m3)), "#9467bd", :points),
+                    ("sweep", lgv.(col(:replay_sweep_tolerant_m3)), "#8c564b", :points),
                 ],
             ),
         ];
-        title,
+        title="$title ($sampled)",
     )
 end
 
