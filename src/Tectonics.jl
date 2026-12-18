@@ -283,20 +283,72 @@ Volumes are conserved; felsic crust moves with its share of the column.
 Returns the new total and felsic maps and `stranded`, the volume (m³) still
 above the limit because no ground in reach had room (or, for :relax, the
 passes ran out). `s.collapse_method` picks the algorithm (:relax or :sweep).
+
+Diagnostics (F2, #2), which do not change the maps: `passes` (passes
+executed; 1 for :sweep) and `reason` (`:converged`, `:passes` when :relax ran
+out, `:stagnated` when, over `stagnation` executed passes, the excess did not
+fall and no room is left below the limit, or `:sweep`). With `diagnostics=true` also `capacity`
+(m³ of room below the limit in the input map) and `excess`, the excess of the
+output (see [`crust_excess`](@ref)); by default these extra map sweeps are
+skipped (`capacity = NaN`, `excess = nothing`).
 """
-function collapse(h, felsic, s::Surface, area)
-    s.collapse_method === :sweep && return collapse_sweep(h, felsic, s, area)
-    s.collapse_method === :relax && return collapse_relax(h, felsic, s, area)
+function collapse(h, felsic, s::Surface, area; kwargs...)
+    s.collapse_method === :sweep && return collapse_sweep(h, felsic, s, area; kwargs...)
+    s.collapse_method === :relax && return collapse_relax(h, felsic, s, area; kwargs...)
     throw(ArgumentError("collapse_method must be :relax or :sweep"))
 end
 
+"""
+    crust_excess(h, limit, area) -> (; raw, tolerant, max, cells)
+
+Crust above `limit`: `raw` is the whole positive excess (m³, what `stranded`
+sums), `tolerant` only the pixels the :relax collapse still moves (excess
+above `limit * 1e-9`), `max` the largest excess (m) and `cells` the pixels
+counted in `tolerant`.
+"""
+function crust_excess(h, limit, area)
+    raw, tolerant, top, cells = 0.0, 0.0, 0.0, 0
+    tol = limit * 1e-9
+    for i in eachindex(h)
+        e = h[i] - limit
+        e > 0 || continue
+        raw += e * area[i]
+        top = max(top, e)
+        e > tol && (tolerant += e * area[i]; cells += 1)
+    end
+    (; raw, tolerant, max=top, cells)
+end
+
+"Room below `limit` (m³) in a crust map."
+crust_capacity(h, limit, area) = sum(max(limit - h[i], 0.0) * area[i] for i in eachindex(h))
+
 # The 6a66ddc control: the excess goes to the four neighbours until no pixel
-# exceeds the limit.
-function collapse_relax(h, felsic, s::Surface, area; passes=2000)
+# exceeds the limit. `stagnation` > 0 (diagnostics only) also stops when no
+# room is left: checked before passes 1, 1 + stagnation, 1 + 2stagnation, ...,
+# it stops if the raw excess did not fall (by 1e-12 relative) since the last
+# check AND the room below the limit is at most 1e-6 of that excess. The
+# excess alone is no proof: while converging, both the raw and the tolerant
+# excess can stay level or rise for a pass (pixels crossing the tolerance),
+# which stopped short intervals (1, 2) on maps that converge.
+# `passes` in the result counts executed passes only (the scan that finds
+# nothing to move included; a pass stopped by the check is not run).
+function collapse_relax(h, felsic, s::Surface, area; passes=2000, stagnation=0, diagnostics=false)
+    stagnation >= 0 || throw(ArgumentError("stagnation must be >= 0"))
+    capacity = diagnostics ? crust_capacity(h, s.max_crust, area) : NaN
     h, felsic = copy(h), copy(felsic)
     nlat, nlon = size(h)
     limit = s.max_crust
-    for _ in 1:passes
+    reason = :passes
+    used = 0
+    last = Inf
+    for pass in 1:passes
+        if stagnation > 0 && (pass - 1) % stagnation == 0
+            e = crust_excess(h, limit, area).raw
+            room = crust_capacity(h, limit, area)
+            pass > 1 && e >= last * (1 - 1e-12) && room <= 1e-6 * e && (reason = :stagnated; break)
+            last = e
+        end
+        used = pass
         moved = false
         for j in 1:nlat, k in 1:nlon
             excess = h[j, k] - limit
@@ -318,12 +370,21 @@ function collapse_relax(h, felsic, s::Surface, area; passes=2000)
             h[j, k] = limit
             felsic[j, k] -= share * excess
         end
-        moved || break
+        moved || (reason = :converged; break)
     end
-    (; h, felsic, stranded=sum(max.(h .- limit, 0.0) .* area))
+    (;
+        h,
+        felsic,
+        stranded=sum(max.(h .- limit, 0.0) .* area),
+        passes=used,
+        reason,
+        capacity,
+        excess=diagnostics ? crust_excess(h, limit, area) : nothing,
+    )
 end
 
-function collapse_sweep(h, felsic, s::Surface, area)
+function collapse_sweep(h, felsic, s::Surface, area; diagnostics=false)
+    capacity = diagnostics ? crust_capacity(h, s.max_crust, area) : NaN
     h, felsic = copy(h), copy(felsic)
     nlat, nlon = size(h)
     limit = s.max_crust
@@ -401,7 +462,23 @@ function collapse_sweep(h, felsic, s::Surface, area)
             stranded += excess
         end
     end
-    (; h, felsic, stranded)
+    excess = diagnostics ? crust_excess(h, limit, area) : nothing
+    (; h, felsic, stranded, passes=1, reason=:sweep, capacity, excess)
+end
+
+"""
+    collapse_replay(h, felsic, s, area; safety=10^6, stagnation=1000)
+
+Replays the collapse of one input map (diagnostics, F2 #2): :relax without
+the 2000-pass limit (stopped by convergence, by stagnation or at `safety`
+passes) and :sweep. If either leaves no excess above the tolerance, the
+control ran out of passes; if :sweep keeps an excess, compare it with the
+room of the input map (`capacity`) before calling it lack of room.
+"""
+function collapse_replay(h, felsic, s::Surface, area; safety=10^6, stagnation=1000)
+    relax = collapse_relax(h, felsic, s, area; passes=safety, stagnation, diagnostics=true)
+    sweep = collapse_sweep(h, felsic, s, area; diagnostics=true)
+    (; relax, sweep, capacity=relax.capacity, input=crust_excess(h, s.max_crust, area))
 end
 
 """

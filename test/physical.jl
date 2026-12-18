@@ -277,6 +277,118 @@ end
     @test c.stranded == 0
 end
 
+@testset "F2 (#2): collapse stop reasons, replay and room" begin
+    # Minimal cases, CPU Float64. Volumes conserved to 1e-12 of the map volume
+    # (sums of 8192 pixels: ~1e-16 observed, room for reassociation).
+    area = map_areas(64, 128, 6.371e6)
+    s = Surface()
+    L = s.max_crust
+    plateau(thick, rad) =
+        [hypot(j - 32, (k - 64) / 2) <= rad ? thick : 3.0e4 for j in 1:64, k in 1:128]
+    conserved(a, b) = isapprox(sum(a .* area), sum(b .* area); rtol=1e-12)
+    # Small plateau: :relax converges; a positive raw excess below the
+    # tolerance (limit * 1e-9) remains, so raw excess alone is no proof of
+    # exhaustion.
+    h = plateau(7.5e4, 5)
+    c = collapse(h, h, s, area; diagnostics=true)
+    @test c.reason === :converged && c.passes < 2000
+    @test c.excess.tolerant == 0 && 0 < c.excess.raw == c.stranded
+    @test c.excess.max <= L * 1e-9
+    @test conserved(c.h, h) && conserved(c.felsic, h)
+    # Larger plateau: the 2000 passes run out; without the limit :relax
+    # converges and :sweep leaves nothing either: exhaustion.
+    h = plateau(1.0e5, 20)
+    c = collapse(h, h, s, area; diagnostics=true)
+    @test c.reason === :passes && c.passes == 2000 && c.excess.tolerant > 0
+    r = collapse_replay(h, h, s, area; safety=100_000, stagnation=1000)
+    @test r.relax.reason === :converged && r.relax.passes > 2000
+    @test r.relax.excess.tolerant == 0 && r.sweep.excess.tolerant == 0
+    @test r.capacity > r.input.tolerant
+    @test conserved(r.relax.h, h) && conserved(r.sweep.h, h)
+    # No room: the excess is larger than the room of the map. :relax
+    # stagnates and :sweep keeps exactly the excess minus the room.
+    h = plateau(1.2e5, 25)
+    r = collapse_replay(h, h, s, area; safety=100_000, stagnation=1000)
+    @test r.relax.reason === :stagnated && r.capacity < r.input.raw
+    @test r.sweep.excess.raw ≈ r.input.raw - r.capacity rtol = 1e-9
+    @test r.relax.excess.tolerant ≈ r.sweep.excess.tolerant rtol = 1e-6
+    @test conserved(r.relax.h, h) && conserved(r.sweep.h, h)
+    # The default collapse is unchanged by the diagnostics: same maps as
+    # with an explicit stagnation check switched off.
+    h = plateau(9.0e4, 15)
+    c = collapse(h, h, s, area)
+    @test c.h == PlanetGenesis.collapse_relax(h, h, s, area; stagnation=0).h
+    # Without diagnostics=true the extra map sweeps are skipped.
+    @test isnan(c.capacity) && isnothing(c.excess)
+    @test c.h == collapse(h, h, s, area; diagnostics=true).h
+    # Stagnation every 1 and every 2 passes, counting executed passes only.
+    # Saturated map: every pixel above the limit, so no pass lowers the
+    # excess; the check before pass 1 + interval stops it after `interval`
+    # executed passes.
+    sat = fill(L + 1.0e3, 64, 128)
+    for every in (1, 2, 5)
+        r = PlanetGenesis.collapse_relax(sat, sat, s, area; passes=100, stagnation=every)
+        @test r.reason === :stagnated && r.passes == every
+        @test conserved(r.h, sat)
+    end
+    # Convergent cases: the check never stops them (the excess can stay level
+    # or rise for a pass while converging, but room is left), and the passes
+    # (the last scan that moves nothing included) match the run without
+    # checks.
+    for (thick, rad) in ((7.5e4, 5), (9.0e4, 15))
+        h = plateau(thick, rad)
+        plain = PlanetGenesis.collapse_relax(h, h, s, area; passes=100_000)
+        @test plain.reason === :converged
+        for every in (1, 2)
+            r = PlanetGenesis.collapse_relax(h, h, s, area; passes=100_000, stagnation=every)
+            @test r.reason === :converged && r.passes == plain.passes && r.h == plain.h
+        end
+    end
+    # No room with short intervals: it stops with the excess :sweep leaves.
+    h = plateau(1.2e5, 25)
+    sw = PlanetGenesis.collapse_sweep(h, h, s, area; diagnostics=true)
+    for every in (1, 2)
+        r = PlanetGenesis.collapse_relax(
+            h, h, s, area; passes=100_000, stagnation=every, diagnostics=true
+        )
+        @test r.reason === :stagnated && r.passes < 100_000
+        @test r.excess.tolerant ≈ sw.excess.tolerant rtol = 1e-6
+        @test conserved(r.h, h)
+    end
+    # Out of passes: exactly `passes` executed.
+    @test PlanetGenesis.collapse_relax(sat, sat, s, area; passes=7).passes == 7
+    @test_throws ArgumentError PlanetGenesis.collapse_relax(h, h, s, area; stagnation=-1)
+end
+
+@testset "F2 (#2): erosion does not create excess above the crust limit" begin
+    # Flux-form diffusion of the thickness with non-negative weights: from a
+    # map at or below the limit it makes no excess (polar row included), and
+    # an excess left above the limit is spread pixel by pixel without growing
+    # (total to 1e-12) and without raising the maximum.
+    R = 6.371e6
+    area = map_areas(64, 128, R)
+    s = Surface()
+    L = s.max_crust
+    for dt in (1e6, 1e7, 1e8)
+        h = fill(2.0e4, 64, 128)
+        h[32, 20:24] .= L
+        h[1, 20:24] .= L
+        e = erode(h, h .- 3.5e4, 0.0, s, dt, R, area)
+        @test crust_excess(e, L, area).raw == 0
+        @test sum(e .* area) ≈ sum(h .* area) rtol = 1e-12
+        g = fill(L, 64, 128)
+        g[30:34, 60:64] .= L + 2.0e3
+        g[1, 1:10] .= L + 1.0e3
+        f = erode(g, g .- 3.5e4, 0.0, s, dt, R, area)
+        before, after = crust_excess(g, L, area), crust_excess(f, L, area)
+        added = sum(max(max(f[i] - L, 0) - max(g[i] - L, 0), 0) * area[i] for i in eachindex(g))
+        @test added > 0 # spread to the neighbours...
+        @test after.raw <= before.raw * (1 + 1e-12) # ...but not created
+        @test maximum(f) <= maximum(g)
+        @test sum(f .* area) ≈ sum(g .* area) rtol = 1e-12
+    end
+end
+
 @testset "Probe accounting" begin
     p = Probe()
     PlanetGenesis.probe_add!(p, :energy, 1.0, 0.5)

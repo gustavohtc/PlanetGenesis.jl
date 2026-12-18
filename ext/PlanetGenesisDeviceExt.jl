@@ -18,5 +18,6 @@ include("device/volatiles.jl")
 include("device/tectonics.jl")
 include("device/balance.jl")
 include("device/interface.jl")
+include("device/crust.jl")
 
 end

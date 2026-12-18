@@ -938,3 +938,62 @@ end
     )
     @test PhysicalPlanet().eddy_across_core
 end
+
+# ---- F2 (#2): crosta acima do teto (registro por operação de superfície)
+@testset "Crust log: same physics, consistent per-stage budgets" begin
+    p = PhysicalPlanet()
+    c = physical_config(p, 16)
+    function trace(backend, F; logged)
+        run = device_run(backend, physical_state(p, c), c; eltype=F, physical=p, dt=1.0)
+        L = logged ? device_balance!(run) : nothing
+        C = logged ? crust_log!(run) : nothing
+        steps = []
+        while run.time < 1e7
+            r = device_step!(run; limit=1e7 - run.time)
+            push!(steps, (r.dt, r.limiter, r.heat_flow))
+        end
+        f = device_fetch(run)
+        v = f.volatiles
+        (
+            steps,
+            (f.state.temperature, f.state.metal, v.crust, v.atmosphere, f.surface.elevation),
+            L,
+            C,
+        )
+    end
+    # Invalid settings are refused before the hook is installed.
+    let run = device_run(KernelAbstractions.CPU(), physical_state(p, c), c; physical=p, dt=1.0)
+        for kw in ((; replay_every=0), (; replay_every=-1), (; safety=0), (; stagnation=-1))
+            @test_throws ArgumentError crust_log!(run; kw...)
+        end
+        @test isnothing(run.probe) || isempty(run.probe.hooks)
+    end
+    for (backend, F) in ((MetalBackend(), Float32), (KernelAbstractions.CPU(), Float64))
+        plain = trace(backend, F; logged=false)
+        hooked = trace(backend, F; logged=true)
+        @test hooked[1] == plain[1]
+        @test all(a == b for (a, b) in zip(hooked[2], plain[2]))
+        L, C = hooked[3], hooked[4]
+        @test !isempty(C.steps) && length(C.operations) >= 4length(C.steps)
+        # The log's excess after the collapse is the ledger's `stranded`,
+        # matched by time (the log has a row only when the surface runs).
+        stranded = Dict(s.time => s.stranded_m3 for s in L.steps)
+        @test all(r -> r[:collapse_out_raw_m3] == stranded[r[:time]], C.steps)
+        for r in C.operations
+            # Host Float64 maps: the collapse and the erosion conserve the
+            # total and felsic volumes to 1e-12 (sums over the map pixels).
+            if r[:operation] in ("collapse", "erode")
+                @test r[:volume_after_m3] ≈ r[:volume_before_m3] rtol = 1e-12
+            end
+            r[:operation] == "collapse" &&
+                @test r[:felsic_after_m3] ≈ r[:felsic_before_m3] rtol = 1e-12
+            # Erosion spreads an excess but does not create it.
+            r[:operation] == "erode" &&
+                @test r[:excess_raw_after_m3] <= r[:excess_raw_before_m3] * (1 + 1e-12) + 1e-3
+            @test r[:excess_tolerant_after_m3] <= r[:excess_raw_after_m3]
+        end
+        # Below the tolerance the collapse converges; the reason is recorded.
+        @test all(r -> r[:collapse_reason] in ("converged", "passes"), C.steps)
+        @test C.scratch[:seconds] >= 0
+    end
+end
