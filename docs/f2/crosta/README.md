@@ -31,8 +31,24 @@ teto × 1e-9, mas `stranded` soma todo resíduo positivo.
     essa opção (padrão) as duas varreduras extras do mapa não rodam: o
     resultado traz `capacity = NaN` e `excess = nothing`.
   - Com `stagnation = 0` (padrão), a aritmética é a mesma de antes.
-  - A estagnação é verificada antes das passagens 1, 1 + s, 1 + 2s… Com
-    intervalo s, um mapa saturado para depois de exatamente s passagens.
+  - A estagnação é verificada antes das passagens 1, 1 + s, 1 + 2s… Ela
+    para o colapso só se o excesso bruto não caiu desde a verificação
+    anterior **e** o espaço livre abaixo do teto é no máximo 1e-6 desse
+    excesso.
+    - Na revisão, o critério antigo (excesso acima da tolerância sem queda)
+      parava cedo demais com intervalos 1 e 2 em mapas que convergem.
+    - Medido nos casos mínimos: enquanto o colapso converge, tanto o excesso
+      bruto quanto o acima da tolerância podem ficar parados ou subir por
+      uma passagem, porque pixels cruzam a tolerância. No planalto de raio
+      20, o bruto não caiu em 368 de 36 181 passagens; o acima da
+      tolerância, em 2115.
+    - Com o critério novo, intervalos 1, 2, 5 e 1000 dão o mesmo resultado:
+      - os casos convergentes têm as mesmas passagens sem verificação;
+      - o caso sem espaço para com o mesmo excesso do `:sweep`;
+      - o mapa saturado para depois de exatamente s passagens.
+    - Nas janelas de 64³ (intervalo 1000, critério antigo) nenhum replay
+      estagnou: todos convergiram, e o critério novo só é mais restritivo.
+      Os resultados não mudam.
   - Funções novas:
     - `crust_excess(h, teto, área)`: excesso bruto, acima da tolerância,
       máximo e número de células;
@@ -220,10 +236,15 @@ mudam os mapas, os resultados valem igualmente para o código atual.
 
 - **`test/physical.jl`** (CPU, executado com `julia --project=. test/runtests.jl`):
   - "F2 (#2): collapse stop reasons, replay and room": motivos de parada,
-    replay e espaço; estagnação com intervalos 1, 2 e 5 num mapa saturado
-    (para após exatamente esse número de passagens); caso convergente com
-    intervalos 1 e 2 (mesmas passagens e mapas sem verificação); limite de
-    passagens; caminho padrão sem as varreduras extras;
+    replay e espaço. Também cobre:
+    - estagnação com intervalos 1, 2 e 5 num mapa saturado, que para após
+      exatamente esse número de passagens;
+    - dois casos convergentes com intervalos 1 e 2, com as mesmas passagens
+      e os mesmos mapas que sem verificação;
+    - o caso sem espaço com intervalos 1 e 2, que para com o excesso do
+      `:sweep`;
+    - o limite de passagens;
+    - o caminho padrão sem as varreduras extras;
   - "F2 (#2): erosion does not create excess above the crust limit": 18
     testes.
 - **`gpu/test.jl`**, bloco `# ---- F2 (#2): crosta acima do teto`:

@@ -286,8 +286,8 @@ passes ran out). `s.collapse_method` picks the algorithm (:relax or :sweep).
 
 Diagnostics (F2, #2), which do not change the maps: `passes` (passes
 executed; 1 for :sweep) and `reason` (`:converged`, `:passes` when :relax ran
-out, `:stagnated` when `stagnation` executed passes left the excess above the
-tolerance unchanged, or `:sweep`). With `diagnostics=true` also `capacity`
+out, `:stagnated` when, over `stagnation` executed passes, the excess did not
+fall and no room is left below the limit, or `:sweep`). With `diagnostics=true` also `capacity`
 (m³ of room below the limit in the input map) and `excess`, the excess of the
 output (see [`crust_excess`](@ref)); by default these extra map sweeps are
 skipped (`capacity = NaN`, `excess = nothing`).
@@ -323,9 +323,13 @@ end
 crust_capacity(h, limit, area) = sum(max(limit - h[i], 0.0) * area[i] for i in eachindex(h))
 
 # The 6a66ddc control: the excess goes to the four neighbours until no pixel
-# exceeds the limit. `stagnation` > 0 (diagnostics only) also stops when that
-# many executed passes left the excess above the tolerance unchanged: the
-# excess is measured before passes 1, 1 + stagnation, 1 + 2stagnation, ...
+# exceeds the limit. `stagnation` > 0 (diagnostics only) also stops when no
+# room is left: checked before passes 1, 1 + stagnation, 1 + 2stagnation, ...,
+# it stops if the raw excess did not fall (by 1e-12 relative) since the last
+# check AND the room below the limit is at most 1e-6 of that excess. The
+# excess alone is no proof: while converging, both the raw and the tolerant
+# excess can stay level or rise for a pass (pixels crossing the tolerance),
+# which stopped short intervals (1, 2) on maps that converge.
 # `passes` in the result counts executed passes only (the scan that finds
 # nothing to move included; a pass stopped by the check is not run).
 function collapse_relax(h, felsic, s::Surface, area; passes=2000, stagnation=0, diagnostics=false)
@@ -339,8 +343,9 @@ function collapse_relax(h, felsic, s::Surface, area; passes=2000, stagnation=0, 
     last = Inf
     for pass in 1:passes
         if stagnation > 0 && (pass - 1) % stagnation == 0
-            e = crust_excess(h, limit, area).tolerant
-            pass > 1 && e >= last * (1 - 1e-12) && (reason = :stagnated; break)
+            e = crust_excess(h, limit, area).raw
+            room = crust_capacity(h, limit, area)
+            pass > 1 && e >= last * (1 - 1e-12) && room <= 1e-6 * e && (reason = :stagnated; break)
             last = e
         end
         used = pass

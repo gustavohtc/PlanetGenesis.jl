@@ -331,13 +331,29 @@ end
         @test r.reason === :stagnated && r.passes == every
         @test conserved(r.h, sat)
     end
-    # The convergent case: the check never stops it, and the passes (the
-    # last scan that moves nothing included) match the run without checks.
-    h = plateau(7.5e4, 5)
-    plain = PlanetGenesis.collapse_relax(h, h, s, area)
+    # Convergent cases: the check never stops them (the excess can stay level
+    # or rise for a pass while converging, but room is left), and the passes
+    # (the last scan that moves nothing included) match the run without
+    # checks.
+    for (thick, rad) in ((7.5e4, 5), (9.0e4, 15))
+        h = plateau(thick, rad)
+        plain = PlanetGenesis.collapse_relax(h, h, s, area; passes=100_000)
+        @test plain.reason === :converged
+        for every in (1, 2)
+            r = PlanetGenesis.collapse_relax(h, h, s, area; passes=100_000, stagnation=every)
+            @test r.reason === :converged && r.passes == plain.passes && r.h == plain.h
+        end
+    end
+    # No room with short intervals: it stops with the excess :sweep leaves.
+    h = plateau(1.2e5, 25)
+    sw = PlanetGenesis.collapse_sweep(h, h, s, area; diagnostics=true)
     for every in (1, 2)
-        r = PlanetGenesis.collapse_relax(h, h, s, area; stagnation=every)
-        @test r.reason === :converged && r.passes == plain.passes && r.h == plain.h
+        r = PlanetGenesis.collapse_relax(
+            h, h, s, area; passes=100_000, stagnation=every, diagnostics=true
+        )
+        @test r.reason === :stagnated && r.passes < 100_000
+        @test r.excess.tolerant ≈ sw.excess.tolerant rtol = 1e-6
+        @test conserved(r.h, h)
     end
     # Out of passes: exactly `passes` executed.
     @test PlanetGenesis.collapse_relax(sat, sat, s, area; passes=7).passes == 7
