@@ -1,0 +1,14 @@
+commit = "07700c0"
+wall_seconds = 2116.5795941352844
+ages = [1000.0, 100000.0, 1.0e6, 1.0e7, 1.0e8, 3.0e8, 1.0e9, 2.0e9, 3.0e9, 4.5e9]
+resolution = 64
+hardware = "Apple M5 Pro"
+variant = "core_barrier"
+julia = "1.13.3"
+device = "Apple M5 Pro"
+dirty = false
+finished = "Fri Dec 18 14:11:41 2026"
+seed = 42
+
+[switches]
+eddy_across_core = "false"

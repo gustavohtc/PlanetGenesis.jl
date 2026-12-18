@@ -284,3 +284,32 @@ function event_svg(csv, svg; title)
         title,
     )
 end
+
+"Barrier campaign chart: control and core_barrier at each grid against age."
+function barrier_svg(dir, svg; grids=(32, 48, 64), seed=42)
+    colors = Dict(32 => "#1f77b4", 48 => "#d62728", 64 => "#2ca02c")
+    cases = Dict(
+        (n, v) => read_table(joinpath(dir, "cases", "$(n)_$(seed)_$(v).csv")) for n in grids,
+        v in ("control", "core_barrier")
+    )
+    x = log10.(Float64.(cases[(first(grids), "control")][:years]))
+    series(k; f=identity) = [
+        (
+            "$(n)³ $(v == "control" ? "controle" : "barreira")",
+            f.(Float64.(cases[(n, v)][k])),
+            colors[n] * (v == "control" ? "80" : ""),
+        ) for n in grids, v in ("control", "core_barrier")
+    ]
+    timeline_svg(
+        svg,
+        x,
+        [
+            ("fração líquida do núcleo", vec(series(:liquid_core))),
+            ("temperatura no limite núcleo–manto (K)", vec(series(:cmb_T))),
+            ("temperatura média (K)", vec(series(:mean_T))),
+            ("fluxo de calor na superfície, log10(TW)", vec(series(:heat_flow_TW; f=log10))),
+        ];
+        title="Semente 42: controle (claro) × barreira núcleo–manto (forte)",
+        unit="log10(anos)",
+    )
+end
