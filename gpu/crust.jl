@@ -17,6 +17,7 @@ function crust_window(
     replay_every=1,
     safety=100_000,
     stagnation=1000,
+    snapshot_ages=range(start, until; length=5)[2:end],
 )
     mkpath(dir)
     name = "$(n)_$(seed)_$(variant)_$(round(Int, start))_$(round(Int, until))"
@@ -29,7 +30,7 @@ function crust_window(
     advance!(run, start, ages)
     warm = (time_ns() - t0) / 1e9
     L = device_balance!(run)
-    C = crust_log!(run; replay_every, safety, stagnation)
+    C = crust_log!(run; replay_every, safety, stagnation, snapshot_ages)
     results = NamedTuple[]
     t1 = time_ns()
     advance!(

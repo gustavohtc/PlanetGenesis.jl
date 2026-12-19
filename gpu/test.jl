@@ -946,7 +946,7 @@ end
     function trace(backend, F; logged)
         run = device_run(backend, physical_state(p, c), c; eltype=F, physical=p, dt=1.0)
         L = logged ? device_balance!(run) : nothing
-        C = logged ? crust_log!(run) : nothing
+        C = logged ? crust_log!(run; snapshot_ages=(5e6,)) : nothing
         steps = []
         while run.time < 1e7
             r = device_step!(run; limit=1e7 - run.time)
@@ -983,6 +983,11 @@ end
         # excess above the tolerance, and only then.
         @test all(r -> (r[:collapse_in_tolerant_m3] > 0) == !isnan(r[:distance_max_cells]), C.steps)
         @test all(r -> isnan(r[:distance_max_cells]) || r[:distance_max_cells] >= 1, C.steps)
+        # The snapshot at a fixed age is the first logged step reaching it.
+        snap = C.maps["age_5000000"]
+        @test snap.time >= 5e6 && C.steps[snap.step][:time] == snap.time
+        @test snap.step == 1 || C.steps[snap.step - 1][:time] < 5e6
+        @test haskey(snap.maps, :collapse) && haskey(snap.maps, :erode)
         for r in C.operations
             # Host Float64 maps: the collapse and the erosion conserve the
             # total and felsic volumes to 1e-12 (sums over the map pixels).

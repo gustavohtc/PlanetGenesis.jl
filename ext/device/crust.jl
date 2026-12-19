@@ -3,7 +3,11 @@
 const CRUST_STAGES = (:advect, :subduct, :collapse, :erode, :denude)
 
 function PG.crust_log!(
-    run::DeviceRun; replay_every::Integer=1, safety::Integer=100_000, stagnation::Integer=1000
+    run::DeviceRun;
+    replay_every::Integer=1,
+    safety::Integer=100_000,
+    stagnation::Integer=1000,
+    snapshot_ages=(),
 )
     isnothing(run.phys) && throw(ArgumentError("the crust log needs the physical mode"))
     replay_every > 0 || throw(ArgumentError("replay_every must be positive"))
@@ -14,6 +18,7 @@ function PG.crust_log!(
     log.scratch[:replay_every] = Int(replay_every)
     log.scratch[:safety] = Int(safety)
     log.scratch[:stagnation] = Int(stagnation)
+    log.scratch[:snapshot_ages] = sort!(Float64.(collect(snapshot_ages)))
     log.scratch[:events] = 0
     log.scratch[:seconds] = 0.0
     push!(p.hooks, (r, key, stage) -> begin
@@ -180,6 +185,16 @@ function crust_finish!(log, run, step)
         snap = (; step=i, time=run.time, value=x, maps=copy(m))
         haskey(log.maps, first_key) || (log.maps[first_key] = snap)
         (!haskey(log.maps, top_key) || x > log.maps[top_key].value) && (log.maps[top_key] = snap)
+    end
+    # Maps at fixed ages (the first step reaching each age), to compare runs
+    # at the same time whether or not they have events.
+    for a in log.scratch[:snapshot_ages]
+        key = "age_$(round(Int, a))"
+        haskey(log.maps, key) && continue
+        step[:t0] < a <= run.time || continue
+        log.maps[key] = (;
+            step=i, time=run.time, value=rec[:collapse_out_tolerant_m3], maps=copy(m)
+        )
     end
     nothing
 end
