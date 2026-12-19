@@ -316,9 +316,11 @@ os mapas baixados do Metal):
   - o mapa por idade é o do primeiro passo que alcança a idade e tem os
     estágios `:collapse` e `:erode`.
 
-Resultados no commit 6226995 (o commit seguinte só acrescenta documentação e dados):
+Resultados no commit dc6404e, depois da revisão (o commit seguinte só
+atualiza este texto):
 
-- **CPU:** 48 testsets, todos passam. Entre eles:
+- **CPU:** 49 testsets, todos passam. Entre eles:
+  - "F2 (#2): crust coverage by area, not by pixel count": 9/9;
   - "F2 (#2): distance from the excess to room": 11/11;
   - "F2 (#2): collapse stop reasons, replay and room": 36/36;
   - "F2 (#2): erosion does not create excess above the crust limit": 18/18.
@@ -327,6 +329,8 @@ Resultados no commit 6226995 (o commit seguinte só acrescenta documentação e 
   - "Core barrier": 40/40;
   - "Resolution comparison at 16³": 179/179;
   - "Probe and hottest on demand leave the physics unchanged": 1184/1184.
+- **Antes da revisão:** em 6226995 também passaram as duas suítes, com 48
+  testsets na CPU.
 
 ## Próximo passo (para discussão, fora deste PR)
 
