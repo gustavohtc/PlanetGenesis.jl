@@ -3,7 +3,11 @@
 const CRUST_STAGES = (:advect, :subduct, :collapse, :erode, :denude)
 
 function PG.crust_log!(
-    run::DeviceRun; replay_every::Integer=1, safety::Integer=100_000, stagnation::Integer=1000
+    run::DeviceRun;
+    replay_every::Integer=1,
+    safety::Integer=100_000,
+    stagnation::Integer=1000,
+    snapshot_ages=(),
 )
     isnothing(run.phys) && throw(ArgumentError("the crust log needs the physical mode"))
     replay_every > 0 || throw(ArgumentError("replay_every must be positive"))
@@ -14,6 +18,7 @@ function PG.crust_log!(
     log.scratch[:replay_every] = Int(replay_every)
     log.scratch[:safety] = Int(safety)
     log.scratch[:stagnation] = Int(stagnation)
+    log.scratch[:snapshot_ages] = sort!(Float64.(collect(snapshot_ages)))
     log.scratch[:events] = 0
     log.scratch[:seconds] = 0.0
     push!(p.hooks, (r, key, stage) -> begin
@@ -89,6 +94,16 @@ function crust_hook!(log, run, key::Symbol, stage::Symbol)
         c = run.probe.result
         row[:passes] = c.passes
         row[:reason] = String(c.reason)
+        # Distance the input excess must travel to reach room (F2 #2, 48³).
+        if eb.tolerant > 0
+            started = time()
+            dist = PG.crust_distance(before, limit, area)
+            row[:distance_max_cells] = dist.max_cells
+            row[:distance_mean_cells] = dist.mean_cells
+            row[:distance_max_km] = dist.max_km
+            row[:distance_mean_km] = dist.mean_km
+            row[:distance_seconds] = time() - started
+        end
         if ea.tolerant > 0
             log.scratch[:events] += 1
             if (log.scratch[:events] - 1) % log.scratch[:replay_every] == 0
@@ -141,6 +156,11 @@ function crust_finish!(log, run, step)
         :volume_m3 => ops[end][:volume_after_m3],
     )
     for k in (
+        :distance_max_cells,
+        :distance_mean_cells,
+        :distance_max_km,
+        :distance_mean_km,
+        :distance_seconds,
         :replay_relax_reason,
         :replay_relax_passes,
         :replay_relax_tolerant_m3,
@@ -165,6 +185,16 @@ function crust_finish!(log, run, step)
         snap = (; step=i, time=run.time, value=x, maps=copy(m))
         haskey(log.maps, first_key) || (log.maps[first_key] = snap)
         (!haskey(log.maps, top_key) || x > log.maps[top_key].value) && (log.maps[top_key] = snap)
+    end
+    # Maps at fixed ages (the first step reaching each age), to compare runs
+    # at the same time whether or not they have events.
+    for a in log.scratch[:snapshot_ages]
+        key = "age_$(round(Int, a))"
+        haskey(log.maps, key) && continue
+        step[:t0] < a <= run.time || continue
+        log.maps[key] = (;
+            step=i, time=run.time, value=rec[:collapse_out_tolerant_m3], maps=copy(m)
+        )
     end
     nothing
 end

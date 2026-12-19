@@ -360,6 +360,85 @@ end
     @test_throws ArgumentError PlanetGenesis.collapse_relax(h, h, s, area; stagnation=-1)
 end
 
+@testset "F2 (#2): crust coverage by area, not by pixel count" begin
+    # Same pixel count, different latitude: one full row at the equator and
+    # one at the pole cover very different areas of the sphere.
+    nlat, nlon, R = 64, 128, 6.371e6
+    area = map_areas(nlat, nlon, R)
+    L = Surface().max_crust
+    band(j) = (sin(-π / 2 + j * π / nlat) - sin(-π / 2 + (j - 1) * π / nlat)) / 2
+    eq, pole = nlat ÷ 2, 1
+    h = fill(L - 1e3, nlat, nlon)
+    h[eq, :] .= L # at the limit, no excess
+    h[pole, :] .= L + 1e3 # excess
+    c = crust_coverage(h, L, area)
+    @test c.ceiling_cells == 2nlon && c.excess_cells == nlon
+    @test c.excess_fraction ≈ band(pole) rtol = 1e-12
+    @test c.ceiling_fraction ≈ band(eq) + band(pole) rtol = 1e-12
+    # Swapping the rows keeps the counts and inverts the areas.
+    h2 = fill(L - 1e3, nlat, nlon)
+    h2[pole, :] .= L
+    h2[eq, :] .= L + 1e3
+    c2 = crust_coverage(h2, L, area)
+    @test (c2.ceiling_cells, c2.excess_cells) == (c.ceiling_cells, c.excess_cells)
+    @test c2.excess_fraction ≈ band(eq) rtol = 1e-12
+    @test c2.excess_fraction > 20 * c.excess_fraction
+    # The tolerance of the collapse: 1e-9 above the limit is not excess,
+    # 1e-9 below still counts as at the limit.
+    h3 = fill(L * (1 - 0.5e-9), nlat, nlon)
+    h3[eq, 1] = L * (1 + 0.5e-9)
+    c3 = crust_coverage(h3, L, area)
+    @test c3.ceiling_cells == nlat * nlon && c3.excess_cells == 0
+    @test c3.ceiling_fraction ≈ 1 rtol = 1e-12
+    @test crust_coverage(fill(L - 1, nlat, nlon), L, area).ceiling_fraction == 0
+end
+
+@testset "F2 (#2): distance from the excess to room" begin
+    # Four-neighbour grid of the :relax collapse: east–west wrap, no step
+    # across a pole; km along the grid at each pixel latitude.
+    nlat, nlon, R = 64, 128, 6.371e6
+    area = map_areas(nlat, nlon, R)
+    L = Surface().max_crust
+    ns = R * π / nlat / 1e3
+    ew(j) = R * cos(PlanetGenesis.pixel_latitude(j, nlat)) * 2π / nlon / 1e3
+    # One pixel above the limit, room all around: one step, the shorter of
+    # the east–west and north–south steps.
+    h = fill(3.0e4, nlat, nlon)
+    h[20, 64] = 8.0e4
+    d = crust_distance(h, L, area)
+    @test d.cells == 1 && d.room == nlat * nlon - 1
+    @test d.max_cells == 1
+    @test d.mean_cells ≈ 1 rtol = 1e-12
+    @test d.max_km ≈ min(ns, ew(20)) rtol = 1e-12
+    # A band of 2r + 1 columns at the limit with excess at its centre: r + 1
+    # steps east or west; north–south the band spans every row.
+    r = 4
+    h = fill(3.0e4, nlat, nlon)
+    h[:, (64 - r):(64 + r)] .= L
+    h[:, 64] .= L + 1.0e3
+    d = crust_distance(h, L, area)
+    @test d.max_cells == r + 1
+    @test d.mean_cells ≈ r + 1 rtol = 1e-12
+    # Longest at the equator (widest steps); there east is shorter than any
+    # detour through the narrower rows near the poles.
+    @test d.max_km ≈ (r + 1) * ew(nlat ÷ 2) rtol = 1e-12
+    # East–west wrap: the same band across k = 1 gives the same distances.
+    w = circshift(h, (0, 64))
+    @test crust_distance(w, L, area).max_cells == r + 1
+    # No step across the pole: room only in the other hemisphere's polar row,
+    # excess in the first row: the path goes down every row (nlat - 1 steps).
+    h = fill(L, nlat, nlon)
+    h[1, 1] = L + 1.0e3
+    h[nlat, 1] = 3.0e4
+    @test crust_distance(h, L, area).max_cells == nlat - 1
+    # No room at all: infinite distances.
+    d = crust_distance(fill(L + 1.0e3, nlat, nlon), L, area)
+    @test d.room == 0 && isinf(d.max_cells) && isinf(d.mean_km)
+    # No excess: zero distances.
+    d = crust_distance(fill(3.0e4, nlat, nlon), L, area)
+    @test d.cells == 0 && d.max_cells == 0 && d.mean_km == 0
+end
+
 @testset "F2 (#2): erosion does not create excess above the crust limit" begin
     # Flux-form diffusion of the thickness with non-negative weights: from a
     # map at or below the limit it makes no excess (polar row included), and

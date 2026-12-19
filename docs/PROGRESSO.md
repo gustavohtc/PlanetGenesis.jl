@@ -1100,3 +1100,36 @@ diagnóstico: o passo padrão segue igual bit a bit.
 - **Pendente.**
   - Verificar se 24³–48³ escapam por precisarem de menos passagens.
   - Escolher entre teto rígido (mais passagens, `:sweep`) e relaxação física.
+
+## F2 — Excesso acima do teto: 48³ × 64³ (issue #2, PR parcial)
+
+Os detalhes estão em [`docs/f2/crosta48/README.md`](f2/crosta48/README.md).
+É só medida: o passo padrão não muda.
+
+- **Novas medidas.**
+  - `crust_distance`: distância em células e em km do excesso até o espaço
+    livre, registrada no colapso.
+  - `snapshot_ages`: mapas guardados em idades fixas, para comparar malhas
+    que não têm eventos.
+- **48³, semente 42, 1–3 Ga, controle e barreira.**
+  - Todos os colapsos convergiram: no máximo 1597 e 874 passagens.
+  - Não houve eventos, e por isso nenhum replay.
+  - O excesso acima da tolerância ficou em 0 o tempo todo.
+- **Distância e passagens.**
+  - A distância máxima fica entre 4 e 8 células em 48³. Em 64³ ela fica entre
+    9 e 15 na maior parte da janela.
+  - As passagens necessárias crescem com a distância elevada a ~1,9
+    (R² 0,63). O volume de excesso acrescenta pouco (R² 0,66).
+  - Na mesma distância, as duas malhas precisam de quantidades parecidas de
+    passagens.
+- **Por que a distância cresce em 64³.**
+  - A malha é mais fina.
+  - O planalto no teto cobre 72–73% da área do planeta a 3 Ga, contra 23–24% em 48³
+    (frações de área por `crust_coverage`, não contagens de pixels).
+  - O volume de crosta vai a ~27e9 km³ em 64³ e fica em ~11e9 km³ em 48³.
+    Essa divergência entre resoluções fica para discussão.
+- **Balanços.** O volume se conserva com erro relativo de até 4,4e-16 e o
+  félsico com até 4,8e-14. A erosão nunca aumenta o excesso.
+- **Pendente.** Decidir entre o teto rígido, com passagens escalando com a
+  malha ou com o `:sweep`, e a relaxação física. Investigar a produção de
+  crosta entre malhas.

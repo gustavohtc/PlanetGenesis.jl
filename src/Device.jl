@@ -289,7 +289,7 @@ end
 CrustLog() = CrustLog(Any[], Any[], Dict{String,Any}(), Dict{Symbol,Any}())
 
 """
-    crust_log!(run; replay_every=1, safety=100_000, stagnation=1000) -> CrustLog
+    crust_log!(run; replay_every=1, safety=100_000, stagnation=1000, snapshot_ages=()) -> CrustLog
 
 Read-only diagnostics of the crust map of a physical device run through the
 surface stages (`advect`, `subduct`, `collapse`, `erode`, `denude`), from the
@@ -304,7 +304,10 @@ replays the same input map with [`collapse_replay`](@ref) (:relax up to
 `safety` passes with stagnation detection over `stagnation` passes, and
 :sweep). `steps` summarizes each step and `maps` keeps the maps after every
 stage of the first and the largest event after the collapse and after the
-erosion. `scratch[:seconds]` is the time spent in the hooks. `replay_every`
+erosion, and also, for each of `snapshot_ages` (years), the maps of the first
+step that reaches it (`"age_<years>"`). The collapse rows also carry the
+distance from the input excess to room ([`crust_distance`](@ref)).
+`scratch[:seconds]` is the time spent in the hooks. `replay_every`
 and `safety` must be positive and `stagnation` non-negative (checked before
 the hook is installed).
 """

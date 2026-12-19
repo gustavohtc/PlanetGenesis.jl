@@ -1,0 +1,64 @@
+warmup_seconds = 764.069533959
+start_years = 1.0e9
+steps = 1894
+replay_stagnation_passes = 1000
+crust_steps = 1894
+seed = 42
+wall_seconds = 1509.586135375
+until_years = 3.0e9
+resolution = 64
+ages = [1000.0, 100000.0, 1.0e6, 1.0e7, 1.0e8, 3.0e8, 1.0e9, 2.0e9, 3.0e9, 4.5e9]
+crust_log_seconds = 518.1082634925842
+events = 1109
+variant = "control"
+replay_every = 5
+replay_safety_passes = 100000
+
+[maps.first_collapse]
+step = 674
+time = 1.435813931923078e9
+value_m3 = 4.732607234586564e7
+
+[maps.age_3000000000]
+step = 1894
+time = 3.0e9
+value_m3 = 1.6611659019814832e15
+
+[maps.largest_collapse]
+step = 1813
+time = 2.8659524788911557e9
+value_m3 = 6.731104853898671e15
+
+[maps.largest_erode]
+step = 1813
+time = 2.8659524788911557e9
+value_m3 = 3.177922901869634e11
+
+[maps.age_1500000000]
+step = 748
+time = 1.5002852025947397e9
+value_m3 = 0.0
+
+[maps.first_erode]
+step = 1
+time = 1.0002900933112644e9
+value_m3 = 673731.4579642266
+
+[maps.age_2000000000]
+step = 1208
+time = 2.0e9
+value_m3 = 4.64382503794757e12
+
+[maps.age_2500000000]
+step = 1582
+time = 2.5009899304599385e9
+value_m3 = 7.566858268026348e14
+
+[environment]
+julia = "1.13.3"
+commit = "ce8856e"
+device = "Apple M5 Pro"
+dirty = true
+hardware = "Apple M5 Pro"
+
+[switches]
