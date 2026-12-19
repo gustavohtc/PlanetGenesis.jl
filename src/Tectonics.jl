@@ -323,6 +323,24 @@ end
 crust_capacity(h, limit, area) = sum(max(limit - h[i], 0.0) * area[i] for i in eachindex(h))
 
 """
+Pixels at the crust limit (h ≥ limit·(1 − 1e-9)) and with excess above its
+tolerance (h > limit·(1 + 1e-9)): counts, a property of the grid, and the
+fractions of the planet's area they cover, weighted by `area` (a latitude–
+longitude map's pixels shrink toward the poles, so counts are not areas).
+"""
+function crust_coverage(h, limit, area)
+    at = [h[i] >= limit * (1 - 1e-9) for i in eachindex(h)]
+    over = [h[i] > limit * (1 + 1e-9) for i in eachindex(h)]
+    total = sum(area)
+    (;
+        ceiling_cells=count(at),
+        excess_cells=count(over),
+        ceiling_fraction=sum(area[i] for i in eachindex(h) if at[i]; init=0.0) / total,
+        excess_fraction=sum(area[i] for i in eachindex(h) if over[i]; init=0.0) / total,
+    )
+end
+
+"""
     crust_distance(h, limit, area) -> (; max_cells, mean_cells, max_km, mean_km, cells, room)
 
 Diagnostics (F2, #2): distance from each pixel with an excess above the

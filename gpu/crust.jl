@@ -354,10 +354,11 @@ function crust_age_maps_svg(
             ("excesso", v -> v > limit * (1 + 1e-9) ? v - limit : 0.0, 0.0, max(top - limit, 1e-9)),
         ))
             x0 = 20 + (c - 1) * (width + 20)
-            n_excess = count(>(limit * (1 + 1e-9)), g)
+            cov = crust_coverage(g, limit, map_areas(nlat, nlon, 1.0))
+            pct(x) = round(100x; digits=2)
             println(
                 io,
-                """<text x="$x0" y="$(y0 + 12)">$(title) ($(nlat)×$(nlon)): $(what)$(c == 2 ? ", $(n_excess) pixels acima do teto" : "")</text>""",
+                """<text x="$x0" y="$(y0 + 12)">$(title) ($(nlat)×$(nlon)): $(what), $(c == 1 ? "no teto: $(cov.ceiling_cells) pixels, $(pct(cov.ceiling_fraction))% da área" : "com excesso: $(cov.excess_cells) pixels, $(pct(cov.excess_fraction))% da área")</text>""",
             )
             colour(v) = c == 2 && v <= 0 ? "#eeeeee" : ramp(round((v - a) / (b - a) * 32) / 32)
             for j in 1:nlat
@@ -380,6 +381,47 @@ function crust_age_maps_svg(
     println(io, "</svg>")
     write(svg, take!(io))
     top
+end
+
+"""
+Coverage of the fixed-age maps of several runs: for each run and age label,
+the step and time the map was actually taken at (the first step reaching the
+age), the pixels at the limit and with excess (grid counts) and the fractions
+of the planet's area they cover (`crust_coverage` weighted by `map_areas`).
+Written to `csv` when given; returns the rows.
+"""
+function crust_age_coverage(dir, names, labels; stage=:collapse, limit=70.0, csv=nothing)
+    rows = NamedTuple[]
+    for name in names
+        rec = TOML.parsefile(joinpath(dir, "$(name).toml"))
+        for label in labels
+            d = read_table(joinpath(dir, "$(name)_map_$(label).csv"))
+            J, K = Int.(d[:j]), Int.(d[:k])
+            h = zeros(maximum(J), maximum(K))
+            for (i, (j, k)) in enumerate(zip(J, K))
+                h[j, k] = Float64(d[Symbol(stage, "_km")][i])
+            end
+            c = crust_coverage(h, limit, map_areas(size(h)..., 1.0))
+            snap = rec["maps"][label]
+            age = parse(Float64, split(label, "_")[end])
+            push!(
+                rows,
+                (;
+                    name,
+                    label,
+                    age_years=age,
+                    step=snap["step"],
+                    time_years=snap["time"],
+                    offset_years=snap["time"] - age,
+                    nlat=size(h, 1),
+                    nlon=size(h, 2),
+                    c...,
+                ),
+            )
+        end
+    end
+    csv === nothing || write_table(csv, rows)
+    rows
 end
 
 if abspath(PROGRAM_FILE) == (@__FILE__)

@@ -1124,7 +1124,8 @@ Os detalhes estão em [`docs/f2/crosta48/README.md`](f2/crosta48/README.md).
     passagens.
 - **Por que a distância cresce em 64³.**
   - A malha é mais fina.
-  - O planalto no teto cobre ~70% do planeta a 3 Ga, contra ~22% em 48³.
+  - O planalto no teto cobre 72–73% da área do planeta a 3 Ga, contra 23–24% em 48³
+    (frações de área por `crust_coverage`, não contagens de pixels).
   - O volume de crosta vai a ~27e9 km³ em 64³ e fica em ~11e9 km³ em 48³.
     Essa divergência entre resoluções fica para discussão.
 - **Balanços.** O volume se conserva com erro relativo de até 4,4e-16 e o

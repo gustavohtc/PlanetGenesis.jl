@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1596" height="1696" font-family="sans-serif" font-size="12">
 <rect width="100%" height="100%" fill="white"/>
 <text x="10" y="16">age_3000000000, após collapse: espessura (km, 0.0–78.34) e excesso acima de 70.0 km × (1 + 1e-9) (0–8.34), mesma escala em todas as malhas</text>
-<text x="20" y="42">48³ controle (96×192): espessura</text>
+<text x="20" y="42">48³ controle (96×192): espessura, no teto: 4085 pixels, 24.4% da área</text>
 <rect x="20" y="46" width="100" height="4" fill="rgb(231,44,24)"/>
 <rect x="120" y="46" width="4" height="4" fill="rgb(215,74,40)"/>
 <rect x="124" y="46" width="4" height="4" fill="rgb(199,103,56)"/>
@@ -3615,7 +3615,7 @@
 <rect x="744" y="426" width="8" height="4" fill="rgb(215,74,40)"/>
 <rect x="752" y="426" width="20" height="4" fill="rgb(223,59,32)"/>
 <rect x="772" y="426" width="16" height="4" fill="rgb(231,44,24)"/>
-<text x="808" y="42">48³ controle (96×192): excesso, 0 pixels acima do teto</text>
+<text x="808" y="42">48³ controle (96×192): excesso, com excesso: 0 pixels, 0.0% da área</text>
 <rect x="808" y="46" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="50" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="54" width="768" height="4" fill="#eeeeee"/>
@@ -3712,7 +3712,7 @@
 <rect x="808" y="418" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="422" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="426" width="768" height="4" fill="#eeeeee"/>
-<text x="20" y="456">48³ barreira (96×192): espessura</text>
+<text x="20" y="456">48³ barreira (96×192): espessura, no teto: 3863 pixels, 23.41% da área</text>
 <rect x="20" y="460" width="424" height="4" fill="rgb(231,44,24)"/>
 <rect x="444" y="460" width="4" height="4" fill="rgb(223,59,32)"/>
 <rect x="448" y="460" width="4" height="4" fill="rgb(207,88,48)"/>
@@ -7189,7 +7189,7 @@
 <rect x="744" y="840" width="4" height="4" fill="rgb(207,88,48)"/>
 <rect x="748" y="840" width="12" height="4" fill="rgb(215,74,40)"/>
 <rect x="760" y="840" width="28" height="4" fill="rgb(223,59,32)"/>
-<text x="808" y="456">48³ barreira (96×192): excesso, 0 pixels acima do teto</text>
+<text x="808" y="456">48³ barreira (96×192): excesso, com excesso: 0 pixels, 0.0% da área</text>
 <rect x="808" y="460" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="464" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="468" width="768" height="4" fill="#eeeeee"/>
@@ -7286,7 +7286,7 @@
 <rect x="808" y="832" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="836" width="768" height="4" fill="#eeeeee"/>
 <rect x="808" y="840" width="768" height="4" fill="#eeeeee"/>
-<text x="20" y="870">64³ controle (128×256): espessura</text>
+<text x="20" y="870">64³ controle (128×256): espessura, no teto: 22319 pixels, 73.36% da área</text>
 <rect x="20" y="874" width="48" height="3" fill="rgb(231,44,24)"/>
 <rect x="68" y="874" width="3" height="3" fill="rgb(159,177,96)"/>
 <rect x="71" y="874" width="36" height="3" fill="rgb(128,236,128)"/>
@@ -9701,7 +9701,7 @@
 <rect x="737" y="1255" width="15" height="3" fill="rgb(72,149,183)"/>
 <rect x="752" y="1255" width="24" height="3" fill="rgb(80,162,175)"/>
 <rect x="776" y="1255" width="12" height="3" fill="rgb(88,174,167)"/>
-<text x="808" y="870">64³ controle (128×256): excesso, 22047 pixels acima do teto</text>
+<text x="808" y="870">64³ controle (128×256): excesso, com excesso: 22047 pixels, 73.16% da área</text>
 <rect x="808" y="874" width="3" height="3" fill="rgb(56,125,199)"/>
 <rect x="811" y="874" width="6" height="3" fill="rgb(40,100,215)"/>
 <rect x="817" y="874" width="15" height="3" fill="rgb(32,88,223)"/>
@@ -10284,7 +10284,7 @@
 <rect x="808" y="1249" width="768" height="3" fill="#eeeeee"/>
 <rect x="808" y="1252" width="768" height="3" fill="#eeeeee"/>
 <rect x="808" y="1255" width="768" height="3" fill="#eeeeee"/>
-<text x="20" y="1284">64³ barreira (128×256): espessura</text>
+<text x="20" y="1284">64³ barreira (128×256): espessura, no teto: 24184 pixels, 71.54% da área</text>
 <rect x="20" y="1288" width="378" height="3" fill="rgb(231,44,24)"/>
 <rect x="398" y="1288" width="66" height="3" fill="rgb(239,29,16)"/>
 <rect x="464" y="1288" width="72" height="3" fill="rgb(247,15,8)"/>
@@ -12882,7 +12882,7 @@
 <rect x="692" y="1669" width="3" height="3" fill="rgb(223,59,32)"/>
 <rect x="695" y="1669" width="6" height="3" fill="rgb(215,74,40)"/>
 <rect x="701" y="1669" width="87" height="3" fill="rgb(231,44,24)"/>
-<text x="808" y="1284">64³ barreira (128×256): excesso, 23689 pixels acima do teto</text>
+<text x="808" y="1284">64³ barreira (128×256): excesso, com excesso: 23689 pixels, 71.14% da área</text>
 <rect x="808" y="1288" width="3" height="3" fill="rgb(8,51,247)"/>
 <rect x="811" y="1288" width="300" height="3" fill="rgb(0,38,255)"/>
 <rect x="1111" y="1288" width="15" height="3" fill="rgb(8,51,247)"/>

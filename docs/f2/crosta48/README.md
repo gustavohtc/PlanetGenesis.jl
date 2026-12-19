@@ -35,6 +35,11 @@ precisa de algo como d².
   - `crust_window` usa 1,5; 2; 2,5 e 3 Ga.
   - Isso permite comparar malhas na mesma idade mesmo quando uma delas não tem
     eventos: os mapas de evento de #20 só existem quando há excesso.
+- **`crust_coverage(h, limit, area)`** (`src/Tectonics.jl`): pixels no teto e
+  com excesso, com as mesmas tolerâncias do colapso. Devolve as contagens e as
+  frações da área do planeta, ponderadas pela área de cada pixel.
+  `crust_age_coverage` (`gpu/crust.jl`) aplica a função aos mapas por idade e
+  grava a idade efetiva de cada mapa.
 - **Figuras** (`gpu/crust.jl`):
   - `crust_compare_svg`: séries no tempo e passagens × distância;
   - `crust_age_maps_svg`: várias malhas na mesma idade, na mesma escala de cor
@@ -175,15 +180,51 @@ usam uma só escala de cor em todas as idades: espessura 0–78,34 km e excesso
 - [2,5 Ga](mapa_age_2500000000.svg)
 - [3,0 Ga](mapa_age_3000000000.svg)
 
-Pixels no teto (≥ 70 km·(1 − 1e-9)) e pixels com excesso (> 70 km·(1 + 1e-9)),
-de um total de 18432 pixels em 48³ e 32768 em 64³:
+Cada mapa é o do primeiro passo que alcança a idade pedida. Por isso a idade
+efetiva pode passar um pouco da pedida:
+
+| idade pedida | 48³ controle | 48³ barreira | 64³ controle | 64³ barreira |
+|---|---|---|---|---|
+| 1,5 Ga | +3,29 Ma (passo 86) | +0,34 Ma (789) | +0,29 Ma (748) | +1,56 Ma (425) |
+| 2,0 Ga | 0 (177) | 0 (1753) | 0 (1208) | 0 (711) |
+| 2,5 Ga | +2,41 Ma (493) | +0,85 Ma (2628) | +0,99 Ma (1582) | +0,44 Ma (956) |
+| 3,0 Ga | 0 (824) | 0 (3286) | 0 (1894) | 0 (1224) |
+
+Em 2 e 3 Ga o desvio é zero porque essas idades são de saída da campanha e o
+passo é cortado nelas. O maior desvio é 3,29 Ma em 1,5 Ga, 0,2% da idade.
+
+**Fração da área do planeta** no teto (h ≥ 70 km·(1 − 1e-9)) e com excesso
+(h > 70 km·(1 + 1e-9)):
+
+- O cálculo usa `crust_coverage`, ponderado por `map_areas`. Numa grade
+  latitude–longitude os pixels encolhem em direção aos polos, então as
+  contagens não medem área.
+- As contagens de pixels ficam como diagnóstico da malha. São 18432 pixels
+  em 48³ e 32768 em 64³.
+- Para reproduzir, rode `crust_age_coverage` (`gpu/crust.jl`). O resultado
+  está em [`data/cobertura_idades.csv`](data/cobertura_idades.csv), com
+  passo, idade efetiva, desvio, contagens e frações.
+
+Área no teto / área com excesso (pixels entre parênteses):
 
 | idade | 48³ controle | 48³ barreira | 64³ controle | 64³ barreira |
 |---|---|---|---|---|
-| 1,5 Ga | 5523 (30%) / 0 | 2776 (15%) / 0 | 10673 (33%) / 0 | 11701 (36%) / 0 |
-| 2,0 Ga | 4892 (27%) / 0 | 3204 (17%) / 0 | 15772 (48%) / 14285 | 15478 (47%) / 12462 |
-| 2,5 Ga | 4481 (24%) / 0 | 3603 (20%) / 0 | 20108 (61%) / 19641 | 20797 (63%) / 19944 |
-| 3,0 Ga | 4085 (22%) / 0 | 3863 (21%) / 0 | 22319 (68%) / 22047 | 24184 (74%) / 23689 |
+| 1,5 Ga | 30,48% (5523) / 0 | 15,66% (2776) / 0 | 40,35% (10673) / 0 | 40,46% (11701) / 0 |
+| 2,0 Ga | 28,21% (4892) / 0 | 18,72% (3204) / 0 | 54,15% (15772) / 48,37% (14285) | 51,76% (15478) / 42,21% (12462) |
+| 2,5 Ga | 26,57% (4481) / 0 | 21,93% (3603) / 0 | 66,06% (20108) / 65,59% (19641) | 60,95% (20797) / 60,14% (19944) |
+| 3,0 Ga | 24,40% (4085) / 0 | 23,41% (3863) / 0 | 73,36% (22319) / 73,16% (22047) | 71,54% (24184) / 71,14% (23689) |
+
+A 3 Ga, a barreira de 64³ tem mais pixels que o controle, tanto no teto
+quanto com excesso. Em área a ordem se inverte: o controle cobre mais.
+
+- **Contagem:** 24184 contra 22319 pixels no teto e 23689 contra 22047 com
+  excesso.
+- **Área:** 71,54% contra 73,36% no teto e 71,14% contra 73,16% com excesso.
+
+O motivo é que os pixels a mais da barreira ficam em latitudes altas, onde
+cada pixel cobre menos área. Com excesso acima de 60° de latitude são 7249
+pixels na barreira e 4952 no controle; abaixo de 30° são 6445 e 6618. A primeira versão desta tabela dava percentuais
+de contagem como se fossem de área. A revisão do #21 apontou o erro.
 
 Em 64³ o excesso cobre quase todo o planalto no teto, mas é fino: a mediana
 é de 1,6 m (controle) e 5,8 m (barreira) a 3 Ga. O máximo é 1,9 km e 8,3 km.
@@ -207,8 +248,8 @@ Em 64³ o excesso cobre quase todo o planalto no teto, mas é fino: a mediana
   1. *A malha é mais fina.* A mesma distância em km vale 4/3 mais células. No
      controle, a distância máxima em km fica perto nas duas malhas (medianas
      1459 e 1558 km), mas em células vai de 7 para 11.
-  2. *O planalto no teto cresce.* Em 64³ a área no teto passa de ~35% para
-     ~70% do planeta entre 1,5 e 3 Ga; em 48³ fica entre 15% e 30%. O excesso
+  2. *O planalto no teto cresce.* Em 64³ a área no teto passa de ~40% para
+     72–73% do planeta entre 1,5 e 3 Ga; em 48³ fica entre 16% e 30%. O excesso
      no meio de um planalto maior fica mais longe da borda, também em km: a
      barreira de 64³ chega a 2338 km.
 - **O volume de crosta diverge entre as malhas.** É uma observação fora do
@@ -262,6 +303,13 @@ os mapas baixados do Metal):
   - sem espaço;
   - sem excesso;
   - médias.
+- **CPU**, testset "F2 (#2): crust coverage by area, not by pixel count", com
+  9 testes:
+  - uma linha no equador e outra no polo, com a mesma contagem e áreas
+    diferentes;
+  - a troca das duas mantém as contagens e inverte as áreas;
+  - as tolerâncias de 1e-9 abaixo e acima do teto;
+  - um mapa sem pixels no teto.
 - **Metal** (`gpu/test.jl`, "Crust log"):
   - a distância existe se e só se a entrada tem excesso acima da tolerância,
     e então vale pelo menos 1;

@@ -360,6 +360,39 @@ end
     @test_throws ArgumentError PlanetGenesis.collapse_relax(h, h, s, area; stagnation=-1)
 end
 
+@testset "F2 (#2): crust coverage by area, not by pixel count" begin
+    # Same pixel count, different latitude: one full row at the equator and
+    # one at the pole cover very different areas of the sphere.
+    nlat, nlon, R = 64, 128, 6.371e6
+    area = map_areas(nlat, nlon, R)
+    L = Surface().max_crust
+    band(j) = (sin(-π / 2 + j * π / nlat) - sin(-π / 2 + (j - 1) * π / nlat)) / 2
+    eq, pole = nlat ÷ 2, 1
+    h = fill(L - 1e3, nlat, nlon)
+    h[eq, :] .= L # at the limit, no excess
+    h[pole, :] .= L + 1e3 # excess
+    c = crust_coverage(h, L, area)
+    @test c.ceiling_cells == 2nlon && c.excess_cells == nlon
+    @test c.excess_fraction ≈ band(pole) rtol = 1e-12
+    @test c.ceiling_fraction ≈ band(eq) + band(pole) rtol = 1e-12
+    # Swapping the rows keeps the counts and inverts the areas.
+    h2 = fill(L - 1e3, nlat, nlon)
+    h2[pole, :] .= L
+    h2[eq, :] .= L + 1e3
+    c2 = crust_coverage(h2, L, area)
+    @test (c2.ceiling_cells, c2.excess_cells) == (c.ceiling_cells, c.excess_cells)
+    @test c2.excess_fraction ≈ band(eq) rtol = 1e-12
+    @test c2.excess_fraction > 20 * c.excess_fraction
+    # The tolerance of the collapse: 1e-9 above the limit is not excess,
+    # 1e-9 below still counts as at the limit.
+    h3 = fill(L * (1 - 0.5e-9), nlat, nlon)
+    h3[eq, 1] = L * (1 + 0.5e-9)
+    c3 = crust_coverage(h3, L, area)
+    @test c3.ceiling_cells == nlat * nlon && c3.excess_cells == 0
+    @test c3.ceiling_fraction ≈ 1 rtol = 1e-12
+    @test crust_coverage(fill(L - 1, nlat, nlon), L, area).ceiling_fraction == 0
+end
+
 @testset "F2 (#2): distance from the excess to room" begin
     # Four-neighbour grid of the :relax collapse: east–west wrap, no step
     # across a pole; km along the grid at each pixel latitude.
