@@ -1,0 +1,55 @@
+warmup_seconds = 236.322964708
+start_years = 1.0e9
+steps = 3286
+replay_stagnation_passes = 1000
+crust_steps = 3286
+seed = 42
+wall_seconds = 513.256601209
+until_years = 3.0e9
+resolution = 48
+ages = [1000.0, 100000.0, 1.0e6, 1.0e7, 1.0e8, 3.0e8, 1.0e9, 2.0e9, 3.0e9, 4.5e9]
+crust_log_seconds = 166.63996171951294
+events = 0
+variant = "core_barrier"
+replay_every = 5
+replay_safety_passes = 100000
+
+[maps.age_3000000000]
+step = 3286
+time = 3.0e9
+value_m3 = 0.0
+
+[maps.age_2000000000]
+step = 1753
+time = 2.0e9
+value_m3 = 0.0
+
+[maps.largest_erode]
+step = 2838
+time = 2.6554957203483377e9
+value_m3 = 2.5951919269726016e6
+
+[maps.age_1500000000]
+step = 789
+time = 1.5003346703261275e9
+value_m3 = 0.0
+
+[maps.first_erode]
+step = 1
+time = 1.0004760782914972e9
+value_m3 = 181243.02912927046
+
+[maps.age_2500000000]
+step = 2628
+time = 2.500852867399522e9
+value_m3 = 0.0
+
+[environment]
+julia = "1.13.3"
+commit = "ce8856e"
+device = "Apple M5 Pro"
+dirty = true
+hardware = "Apple M5 Pro"
+
+[switches]
+eddy_across_core = "false"
