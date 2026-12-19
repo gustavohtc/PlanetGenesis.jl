@@ -162,6 +162,92 @@ function crust_timeline_svg(dir, name, svg; title)
     )
 end
 
+# Passes the collapse needed in a step: the passes run when it converged, the
+# unlimited replay's when it ran out (NaN for events without a replay).
+function passes_needed(d)
+    used, reason = Float64.(d[:collapse_passes]), String.(string.(d[:collapse_reason]))
+    replay = Float64.(d[:replay_relax_passes])
+    [r == "converged" ? u : x for (u, r, x) in zip(used, reason, replay)]
+end
+
+"""
+Comparison of runs (e.g. 48³ × 64³): over time, the distance from the
+collapse input excess to room (cells, km), the passes needed, the input
+excess and the room; and the passes needed against the distance in cells.
+`runs` is a list of (label, name, colour).
+"""
+function crust_compare_svg(dir, runs, svg, scatter_svg; title)
+    data = [
+        (label, read_table(joinpath(dir, "$(name)_crust_steps.csv")), colour) for
+        (label, name, colour) in runs
+    ]
+    # One time axis: every run's samples, NaN where a run has none.
+    times = sort!(unique!(vcat((Float64.(d[:time]) for (_, d, _) in data)...)))
+    function on_axis(d, values)
+        at = Dict(zip(Float64.(d[:time]), values))
+        [get(at, t, NaN) for t in times]
+    end
+    series(f, kind=:points) =
+        [(label, on_axis(d, f(d)), colour, kind) for (label, d, colour) in data]
+    col(k) = d -> Float64.(d[k])
+    timeline_svg(
+        svg,
+        times,
+        [
+            (
+                "distância máxima do excesso até o espaço livre (células)",
+                series(col(:distance_max_cells)),
+            ),
+            ("idem, média ponderada pelo excesso (células)", series(col(:distance_mean_cells))),
+            ("distância máxima (km)", series(col(:distance_max_km))),
+            (
+                "passagens necessárias, log10 (convergiu: usadas; esgotou: replay sem limite; 2000 = 3,3)",
+                series(d -> log10.(passes_needed(d))),
+            ),
+            (
+                "excesso na entrada do colapso, log10(km³)",
+                series(d -> lgv.(Float64.(d[:collapse_in_tolerant_m3]))),
+            ),
+            (
+                "excesso após o colapso, acima da tolerância, log10(km³) (piso 1e-6)",
+                series(d -> lgv.(Float64.(d[:collapse_out_tolerant_m3]))),
+            ),
+        ];
+        title,
+    )
+    # Passes needed against the distance in cells (x: distance).
+    xs = Float64[]
+    columns = [Float64[] for _ in data]
+    for (i, (_, d, _)) in enumerate(data)
+        dist, need = Float64.(d[:distance_max_cells]), passes_needed(d)
+        for (x, y) in zip(dist, need)
+            (isfinite(x) && isfinite(y)) || continue
+            push!(xs, x + 0.08 * (i - (length(data) + 1) / 2)) # side by side
+            for (j, c) in enumerate(columns)
+                push!(c, j == i ? log10(y) : NaN)
+            end
+        end
+    end
+    order = sortperm(xs)
+    timeline_svg(
+        scatter_svg,
+        xs[order],
+        [(
+            "log10 passagens necessárias × distância máxima em células (limite 2000 = 3,3)",
+            vcat(
+                [
+                    (label, columns[i][order], colour, :points) for
+                    (i, (label, _, colour)) in enumerate(data)
+                ],
+                [("limite 2000", fill(log10(2000), length(xs)), "#000000")],
+            ),
+        )];
+        title,
+        unit="células",
+        panel_height=320,
+    )
+end
+
 "Maps of one event after each stage, on one colour scale (km), and the excess."
 function crust_maps_svg(
     dir, name, label, svg; stages=(:subduct, :collapse, :erode), limit=70.0, lo=0.0, hi=nothing
@@ -209,6 +295,77 @@ function crust_maps_svg(
                     fill = colour(f(grids[s][j, k]))
                     e = k
                     while e < nlon && colour(f(grids[s][j, e + 1])) == fill
+                        e += 1
+                    end
+                    println(
+                        io,
+                        """<rect x="$(x0 + (k - 1) * px)" y="$(y0 + 16 + (j - 1) * px)" width="$((e - k + 1) * px)" height="$px" fill="$fill"/>""",
+                    )
+                    k = e + 1
+                end
+            end
+        end
+    end
+    println(io, "</svg>")
+    write(svg, take!(io))
+    top
+end
+
+"""
+Maps of several runs at one fixed age (`label`, e.g. "age_3000000000"), after the
+collapse and after erosion, on one colour scale and one physical size: each grid is
+drawn `width` pixels wide whatever its resolution. Returns the top of the scale.
+"""
+function crust_age_maps_svg(
+    dir, runs, label, svg; stage=:collapse, limit=70.0, lo=0.0, hi=nothing, width=768
+)
+    grids = map(runs) do (_, name)
+        d = read_table(joinpath(dir, "$(name)_map_$(label).csv"))
+        J, K = Int.(d[:j]), Int.(d[:k])
+        g = zeros(maximum(J), maximum(K))
+        for (i, (j, k)) in enumerate(zip(J, K))
+            g[j, k] = Float64(d[Symbol(stage, "_km")][i])
+        end
+        g
+    end
+    top = something(hi, maximum(maximum, grids))
+    ramp(x) = begin
+        x = clamp(x, 0.0, 1.0)
+        r, g, b = round.(Int, 255 .* (x, 0.85 * (1 - abs(2x - 1)) + 0.15 * (1 - x), 1 - x))
+        "rgb($r,$g,$b)"
+    end
+    hgt = width ÷ 2
+    io = IOBuffer()
+    println(
+        io,
+        """<svg xmlns="http://www.w3.org/2000/svg" width="$(2 * (width + 20) + 20)" height="$(length(runs) * (hgt + 30) + 40)" font-family="sans-serif" font-size="12">""",
+    )
+    println(io, """<rect width="100%" height="100%" fill="white"/>""")
+    println(
+        io,
+        """<text x="10" y="16">$(label), após $(stage): espessura (km, $(lo)–$(round(top; digits=2))) e excesso acima de $(limit) km × (1 + 1e-9) (0–$(round(top - limit; digits=2))), mesma escala em todas as malhas</text>""",
+    )
+    for (r, ((title, _), g)) in enumerate(zip(runs, grids))
+        nlat, nlon = size(g)
+        px = width ÷ nlon
+        y0 = 30 + (r - 1) * (hgt + 30)
+        for (c, (what, f, a, b)) in enumerate((
+            ("espessura", identity, lo, top),
+            ("excesso", v -> v > limit * (1 + 1e-9) ? v - limit : 0.0, 0.0, max(top - limit, 1e-9)),
+        ))
+            x0 = 20 + (c - 1) * (width + 20)
+            n_excess = count(>(limit * (1 + 1e-9)), g)
+            println(
+                io,
+                """<text x="$x0" y="$(y0 + 12)">$(title) ($(nlat)×$(nlon)): $(what)$(c == 2 ? ", $(n_excess) pixels acima do teto" : "")</text>""",
+            )
+            colour(v) = c == 2 && v <= 0 ? "#eeeeee" : ramp(round((v - a) / (b - a) * 32) / 32)
+            for j in 1:nlat
+                k = 1
+                while k <= nlon
+                    fill = colour(f(g[j, k]))
+                    e = k
+                    while e < nlon && colour(f(g[j, e + 1])) == fill
                         e += 1
                     end
                     println(
