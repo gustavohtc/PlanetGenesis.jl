@@ -341,7 +341,7 @@ O padrão continua o mesmo. Para discutir:
      (nlat/96)² sobre o atual).
    - Outra opção é trocar o `:relax` pelo `:sweep` quando ele esgota.
 2. **Relaxação física.** Escolher entre ela e o teto rígido.
-3. **Volume de crosta entre malhas.** Investigar por que a produção de crosta
-   fora das operações de superfície é muito maior em 64³ que em 48³ nesta
-   janela. É uma questão de convergência entre resoluções (F1/F2), à parte do
+3. **Volume de crosta entre malhas.** Antes de mudar o colapso, decompor a
+   divergência de volume entre 48³ e 64³ em produção, subducção, delaminação
+   e estoque inicial. A sugestão veio da revisão do #21. É uma questão de convergência entre resoluções (F1/F2), à parte do
    teto.
